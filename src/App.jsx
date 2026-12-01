@@ -1,5 +1,5 @@
 import { useState, useEffect, Fragment } from "react";
-import { supabase } from "./supabaseClient";
+import { api, getSessionToken, setSessionToken } from "./api";
 
 function getLocalDateString(date = new Date()) {
   const year = date.getFullYear();
@@ -12,14 +12,6 @@ function isBookingActive(booking, now = new Date()) {
   const endTime = booking.end_time.slice(0, 5);
   const bookingEnd = new Date(`${booking.date}T${endTime}:00`);
   return bookingEnd > now;
-}
-
-// Veckan börjar måndag. Använd lokal kalenderdag för att undvika UTC-skiften.
-function getBookingWeekStart(dateString) {
-  const date = new Date(dateString + "T12:00:00");
-  const mondayOffset = (date.getDay() + 6) % 7;
-  date.setDate(date.getDate() - mondayOffset);
-  return getLocalDateString(date);
 }
 
 function getFriendlyBookingDate(dateString) {
@@ -39,21 +31,23 @@ function getFriendlyBookingDate(dateString) {
 }
 
 export default function App() {
- const [view, setView] = useState(
-  localStorage.getItem("loggedInTenant") ? "tenantHome" : "start"
-);
-const [loggedInTenant, setLoggedInTenant] = useState(
-  JSON.parse(localStorage.getItem("loggedInTenant")) || null
-);
-
-const [currentHouse, setCurrentHouse] = useState(
-  JSON.parse(localStorage.getItem("currentHouse")) || null
-);
+ const [view, setView] = useState("start");
+ const [loggedInTenant, setLoggedInTenant] = useState(null);
+ const [currentHouse, setCurrentHouse] = useState(null);
   const [landlordHouses, setLandlordHouses] = useState([]);
 const [selectedLandlordHouse, setSelectedLandlordHouse] = useState(null);
-  window.onpopstate = () => {
-    setView("start");
-  };
+  useEffect(() => {
+    if (!getSessionToken()) return;
+    api("me").then((data) => {
+      if (data.role === "tenant") { setLoggedInTenant(data.tenant); setCurrentHouse(data.house); setView("tenantHome"); }
+      else { setLandlordHouses(data.houses); setView("landlordHome"); }
+    }).catch(() => setView("start"));
+  }, []);
+  useEffect(() => {
+    const handleBack = () => setView("start");
+    window.addEventListener("popstate", handleBack);
+    return () => window.removeEventListener("popstate", handleBack);
+  }, []);
 
   return (
     <>
@@ -164,13 +158,9 @@ function StartPage({ setView }) {
 }
 
 function TenantLogin({ setView, setLoggedInTenant, setCurrentHouse }) {
-  const [city, setCity] = useState(localStorage.getItem("city") || "");
-  const [address, setAddress] = useState(
-    localStorage.getItem("address") || ""
-  );
-  const [name, setName] = useState(
-  localStorage.getItem("tenantName") || ""
-);
+  const [city, setCity] = useState("");
+  const [address, setAddress] = useState("");
+  const [name, setName] = useState("");
   const [pin, setPin] = useState("");
 
   return (
@@ -213,48 +203,10 @@ function TenantLogin({ setView, setLoggedInTenant, setCurrentHouse }) {
         <button
           style={primaryButton}
           onClick={async () => {
-            const { data: houses, error: houseError } = await supabase
-              .from("houses")
-              .select("*")
-              .eq("city", city)
-              .eq("address", address);
-
-            if (houseError) {
-              console.log("HOUSE ERROR:", houseError);
-              return;
-            }
-
-            if (!houses || houses.length === 0) {
-              alert("Fastigheten hittades inte");
-              return;
-            }
-
-            const house = houses[0];
-
-            const { data: tenants, error: tenantError } = await supabase
-              .from("tenants")
-              .select("*")
-              .eq("house_id", house.id)
-.eq("name", name)
-.eq("pin", pin);
-            if (tenantError) {
-              console.log("TENANT ERROR:", tenantError);
-              return;
-            }
-
-            if (!tenants || tenants.length === 0) {
-              alert("Fel PIN-kod");
-              return;
-            }
-
-            localStorage.setItem("city", city);
-            localStorage.setItem("address", address);
-localStorage.setItem("tenantName", name);
-localStorage.setItem("loggedInTenant", JSON.stringify(tenants[0]));
-localStorage.setItem("currentHouse", JSON.stringify(house));
-            setLoggedInTenant(tenants[0]);
-            setCurrentHouse(house);
-            setView("tenantHome");
+            try {
+              const result = await api("loginTenant", { city, address, name, pin });
+              setSessionToken(result.token); setLoggedInTenant(result.tenant); setCurrentHouse(result.house); setView("tenantHome");
+            } catch (error) { alert(error.message); }
           }}
         >
           Logga in
@@ -272,37 +224,22 @@ function TenantHome({ setView, tenant, house }) {
   const [upcomingBookings, setUpcomingBookings] = useState([]);
 
   useEffect(() => {
-    loadUpcomingBookings();
-  }, []);
+    const today = getLocalDateString();
+    api("listBookings", { houseId: house.id, from: today, limit: 10 })
+      .then(({ bookings }) => setUpcomingBookings(bookings.filter((booking) => isBookingActive(booking))))
+      .catch(() => setUpcomingBookings([]));
+  }, [house.id]);
 
   async function loadUpcomingBookings() {
     const today = getLocalDateString();
 
-    const { data } = await supabase
-      .from("bookings")
-      .select("*")
-      .eq("house_id", house.id)
-      .gte("date", today)
-      .order("date", { ascending: true })
-      .order("start_time", { ascending: true })
-      .limit(10);
-
-    setUpcomingBookings((data || []).filter((booking) => isBookingActive(booking)));
+    try { const { bookings } = await api("listBookings", { houseId: house.id, from: today, limit: 10 }); setUpcomingBookings(bookings.filter((booking) => isBookingActive(booking))); } catch { setUpcomingBookings([]); }
   }
 
   async function cancelUpcomingBooking(bookingId) {
     if (!window.confirm("Vill du verkligen avboka tiden?")) return;
 
-    const { error } = await supabase
-      .from("bookings")
-      .delete()
-      .eq("id", bookingId)
-      .eq("tenant_id", tenant.id);
-
-    if (error) {
-      alert("Kunde inte avboka tiden");
-      return;
-    }
+    try { await api("cancelBooking", { bookingId }); } catch (error) { alert(error.message); return; }
 
     await loadUpcomingBookings();
   }
@@ -310,7 +247,7 @@ function TenantHome({ setView, tenant, house }) {
   const nextBooking = upcomingBookings[0];
   const laterBookings = upcomingBookings.slice(1);
 
-  function BookingCard({ booking, featured = false }) {
+  function renderBookingCard(booking, featured = false) {
     const isMine = booking.tenant_id === tenant.id;
     const bookingDate = new Date(`${booking.date}T12:00:00`);
     const day = bookingDate.getDate();
@@ -417,7 +354,7 @@ function TenantHome({ setView, tenant, house }) {
             </div>
           </div>
         ) : (
-          <BookingCard booking={nextBooking} featured />
+          renderBookingCard(nextBooking, true)
         )}
 
         {laterBookings.length > 0 && (
@@ -426,7 +363,7 @@ function TenantHome({ setView, tenant, house }) {
               Fler bokade tider
             </h3>
             {laterBookings.map((booking) => (
-              <BookingCard key={booking.id} booking={booking} />
+              <Fragment key={booking.id}>{renderBookingCard(booking)}</Fragment>
             ))}
           </>
         )}
@@ -445,8 +382,7 @@ function TenantHome({ setView, tenant, house }) {
 <button
   style={backButton}
   onClick={() => {
-    localStorage.removeItem("loggedInTenant");
-    localStorage.removeItem("currentHouse");
+    api("logout").catch(() => {}); setSessionToken(null);
     setView("start");
   }}
 >
@@ -485,86 +421,29 @@ function BookingPage({ setView, tenant, house }) {
   ).getDate();
 
   useEffect(() => {
-    loadBookings();
-    loadMonthBookings();
-  }, [selectedDate]);
+    const monthStart = selectedDate.slice(0, 8) + "01";
+    const monthEnd = selectedDate.slice(0, 8) + String(daysInMonth).padStart(2, "0");
+    Promise.all([
+      api("listBookings", { houseId: house.id, date: selectedDate }),
+      api("listBookings", { houseId: house.id, from: monthStart, to: monthEnd }),
+    ]).then(([day, month]) => { setBookings(day.bookings); setMonthBookings(month.bookings); })
+      .catch(() => { setBookings([]); setMonthBookings([]); });
+  }, [selectedDate, daysInMonth, house.id]);
 
   async function loadBookings() {
-    const { data } = await supabase
-      .from("bookings")
-      .select("*")
-      .eq("house_id", house.id)
-      .eq("date", selectedDate);
-
-    setBookings(data || []);
+    try { const { bookings } = await api("listBookings", { houseId: house.id, date: selectedDate }); setBookings(bookings); } catch { setBookings([]); }
   }
 
   async function loadMonthBookings() {
     const monthStart = selectedDate.slice(0, 8) + "01";
     const monthEnd = selectedDate.slice(0, 8) + String(daysInMonth).padStart(2, "0");
 
-    const { data } = await supabase
-      .from("bookings")
-      .select("*")
-      .eq("house_id", house.id)
-      .gte("date", monthStart)
-      .lte("date", monthEnd);
-
-    setMonthBookings(data || []);
+    try { const { bookings } = await api("listBookings", { houseId: house.id, from: monthStart, to: monthEnd }); setMonthBookings(bookings); } catch { setMonthBookings([]); }
   }
 
   async function bookSlot(startTime, endTime) {
-    const maxBookingDays = house?.max_booking_days || 1;
-    const maxSlotsPerDay = house?.max_slots_per_day || 2;
-    const now = new Date();
-
-    if (new Date(selectedDate + "T" + endTime + ":00") <= now) {
-      alert("Det tvättpasset har redan passerat.");
-      return;
-    }
-
-    const [{ data: occupied, error: occupiedError }, { data: myBookings, error: mineError }] = await Promise.all([
-      supabase.from("bookings").select("start_time,end_time")
-        .eq("house_id", house.id).eq("date", selectedDate),
-      supabase.from("bookings").select("date,start_time,end_time")
-        .eq("tenant_id", tenant.id).gte("date", getLocalDateString()),
-    ]);
-
-    if (occupiedError || mineError) {
-      alert("Kunde inte kontrollera bokningarna. Försök igen.");
-      return;
-    }
-
-    if ((occupied || []).some((b) =>
-      startTime < b.end_time.slice(0, 5) && endTime > b.start_time.slice(0, 5)
-    )) {
-      alert("Passet är redan bokat.");
-      return;
-    }
-
-    const active = (myBookings || []).filter((b) => isBookingActive(b, now));
-    const week = getBookingWeekStart(selectedDate);
-    const activeInWeek = active.filter((b) => getBookingWeekStart(b.date) === week);
-    const uniqueDates = new Set(activeInWeek.map((b) => b.date));
-    if (!uniqueDates.has(selectedDate) && uniqueDates.size >= maxBookingDays) {
-      alert("Du kan ha högst " + maxBookingDays + " aktiv(a) bokningsdag(ar) per vecka. När ett pass är slut får du boka igen samma vecka.");
-      return;
-    }
-
-    if (activeInWeek.filter((b) => b.date === selectedDate).length >= maxSlotsPerDay) {
-      alert("Du kan bara boka " + maxSlotsPerDay + " pass samma dag.");
-      return;
-    }
-
-    const { error } = await supabase.from("bookings").insert([{
-      house_id: house.id, tenant_id: tenant.id, name: tenant.name,
-      date: selectedDate, start_time: startTime, end_time: endTime,
-    }]);
-    if (error) {
-      console.error("BOOKING ERROR:", error);
-      alert("Kunde inte boka tiden. Den kan ha hunnit bli bokad av någon annan.");
-      return;
-    }
+    try { await api("book", { date: selectedDate, start: startTime, end: endTime }); }
+    catch (error) { alert(error.message); return; }
 
     await loadBookings();
     await loadMonthBookings();
@@ -585,47 +464,8 @@ function BookingPage({ setView, tenant, house }) {
         alert("Välj ett tvättpass som inte redan har passerat.");
         return;
       }
-      const [{ data: occupied, error: occupiedError }, { data: mine, error: mineError }] = await Promise.all([
-        supabase.from("bookings").select("date,start_time,end_time").eq("house_id", house.id).gte("date", dates[0]).lte("date", dates[dates.length - 1]),
-        supabase.from("bookings").select("date,start_time,end_time").eq("tenant_id", tenant.id).gte("date", getLocalDateString()),
-      ]);
-      if (occupiedError || mineError) {
-        alert("Kunde inte kontrollera tiderna. Försök igen.");
-        return;
-      }
-      const activeMine = (mine || []).filter((booking) => isBookingActive(booking));
-      const maxBookingDays = house?.max_booking_days || 1;
-      const maxSlotsPerDay = house?.max_slots_per_day || 2;
-      const weeklyConflicts = dates.filter((date) => {
-        const week = getBookingWeekStart(date);
-        const inWeek = activeMine.filter((booking) => getBookingWeekStart(booking.date) === week);
-        const uniqueDates = new Set(inWeek.map((booking) => booking.date));
-        return (!uniqueDates.has(date) && uniqueDates.size >= maxBookingDays) ||
-          (inWeek.filter((booking) => booking.date === date).length >= maxSlotsPerDay);
-      });
-      if (weeklyConflicts.length) {
-        alert("Du har redan aktiva bokningar under en eller flera av veckorna: " + weeklyConflicts.join(", ") + ". Ingen serie bokades.");
-        return;
-      }
-      const conflicts = dates.filter((date) => (occupied || []).some((booking) =>
-        booking.date === date &&
-        recurringSlot.start < booking.end_time.slice(0, 5) &&
-        recurringSlot.end > booking.start_time.slice(0, 5)
-      ));
-      if (conflicts.length) {
-        alert("Dessa datum är redan bokade: " + conflicts.join(", ") + ". Ingen bokning gjordes.");
-        return;
-      }
-      const rows = dates.map((date) => ({
-        house_id: house.id, tenant_id: tenant.id, name: tenant.name,
-        date, start_time: recurringSlot.start, end_time: recurringSlot.end,
-      }));
-      const { error } = await supabase.from("bookings").insert(rows);
-      if (error) {
-        console.error("RECURRING BOOKING ERROR:", error);
-        alert("Kunde inte boka hela serien.");
-        return;
-      }
+      try { await api("book", { dates, start: recurringSlot.start, end: recurringSlot.end }); }
+      catch (error) { alert(error.message); return; }
       setRecurringSlot(null);
       setRecurringResult({ dates, start: recurringSlot.start, end: recurringSlot.end });
       await loadBookings();
@@ -636,16 +476,7 @@ function BookingPage({ setView, tenant, house }) {
   }
 
   async function cancelBooking(booking) {
-    const { error } = await supabase
-      .from("bookings")
-      .delete()
-      .eq("id", booking.id);
-
-    if (error) {
-      console.log("CANCEL ERROR:", error);
-      alert("Kunde inte avboka tiden");
-      return;
-    }
+    try { await api("cancelBooking", { bookingId: booking.id }); } catch (error) { alert(error.message); return; }
 
     await loadBookings();
     await loadMonthBookings();
@@ -1036,9 +867,7 @@ const myBooking = bookingsForDay.some(
 }
 
 function LandlordLogin({ setView, setLandlordHouses }) {
- const [companyName, setCompanyName] = useState(
-  localStorage.getItem("companyName") || ""
-);
+ const [companyName, setCompanyName] = useState("");
   const [pin, setPin] = useState("");
 
   return (
@@ -1066,32 +895,8 @@ function LandlordLogin({ setView, setLandlordHouses }) {
         <button
           style={primaryButton}
           onClick={async () => {
-            const { data: houses, error } = await supabase
-              .from("houses")
-              .select("*")
-              .eq("company_name", companyName)
-              .eq("landlord_pin", pin);
-
-              
-
-              console.log("HOUSES:", houses);
-console.log("ERROR:", error);
-console.log("COMPANY:", companyName);
-console.log("PIN:", pin);
-
-            if (error) {
-              console.log("LANDLORD LOGIN ERROR:", error);
-              alert("Kunde inte logga in");
-              return;
-            }
-
-            if (!houses || houses.length === 0) {
-              alert("Fel företagsnamn eller PIN");
-              return;
-            }
-localStorage.setItem("companyName", companyName);
-            setLandlordHouses(houses);
-            setView("landlordHome");
+            try { const result = await api("loginLandlord", { companyName, pin }); setSessionToken(result.token); setLandlordHouses(result.houses); setView("landlordHome"); }
+            catch (error) { alert(error.message); }
           }}
         >
           Logga in
@@ -1133,7 +938,7 @@ function LandlordHome({ setView, houses, setSelectedLandlordHouse }) {
           </button>
         ))}
 
-        <button style={{ ...backButton, marginTop: "4px" }} onClick={() => setView("start")}>Logga ut</button>
+        <button style={{ ...backButton, marginTop: "4px" }} onClick={() => { api("logout").catch(() => {}); setSessionToken(null); setView("start"); }}>Logga ut</button>
       </div>
     </div>
   );
@@ -1196,59 +1001,33 @@ const [maxSlotsPerDay, setMaxSlotsPerDay] = useState(
   const [editPin, setEditPin] = useState("");
 
   useEffect(() => {
-  loadBookings();
-  loadMonthBookings();
-  loadTenants();
-}, [selectedDate]);
+    const monthStart = selectedDate.slice(0, 8) + "01";
+    const dim = new Date(Number(selectedDate.slice(0, 4)), Number(selectedDate.slice(5, 7)), 0).getDate();
+    const monthEnd = selectedDate.slice(0, 8) + String(dim).padStart(2, "0");
+    Promise.all([
+      api("listBookings", { houseId: house.id, date: selectedDate }),
+      api("listBookings", { houseId: house.id, from: monthStart, to: monthEnd }),
+      api("listTenants", { houseId: house.id }),
+    ]).then(([day, month, people]) => { setBookings(day.bookings); setMonthBookings(month.bookings); setTenants(people.tenants); })
+      .catch(() => { setBookings([]); setMonthBookings([]); setTenants([]); });
+  }, [selectedDate, house.id]);
 
   async function loadBookings() {
-   
-
-    const { data } = await supabase
-      .from("bookings")
-      .select("*")
-      .eq("house_id", house.id)
-      .eq("date", selectedDate);
-
-    setBookings(data || []);
+    try { const { bookings } = await api("listBookings", { houseId: house.id, date: selectedDate }); setBookings(bookings); } catch { setBookings([]); }
   }
 
   async function loadTenants() {
-    const { data } = await supabase
-      .from("tenants")
-      .select("*")
-      .eq("house_id", house.id);
-
-    setTenants(data || []);
+    try { const { tenants } = await api("listTenants", { houseId: house.id }); setTenants(tenants); } catch { setTenants([]); }
   }
 
   async function saveNotice() {
-    const { error } = await supabase
-      .from("houses")
-      .update({ notice })
-      .eq("id", house.id);
-
-    if (error) {
-      alert("Kunde inte spara anslaget");
-      return;
-    }
+    try { await api("updateHouse", { houseId: house.id, notice }); } catch (error) { alert(error.message); return; }
 
     alert("Anslag sparat");
   }
 
   async function addTenant() {
-    const { error } = await supabase.from("tenants").insert([
-      {
-        house_id: house.id,
-        name: newTenantName,
-        pin: newTenantPin,
-      },
-    ]);
-
-    if (error) {
-      alert("Kunde inte lägga till hyresgäst");
-      return;
-    }
+    try { await api("addTenant", { houseId: house.id, name: newTenantName, pin: newTenantPin }); } catch (error) { alert(error.message); return; }
 
     await loadTenants();
     setNewTenantName("");
@@ -1262,15 +1041,7 @@ const [maxSlotsPerDay, setMaxSlotsPerDay] = useState(
       return;
     }
 
-    const { error } = await supabase
-      .from("tenants")
-      .update({ pin: editPin.trim() })
-      .eq("id", id);
-
-    if (error) {
-      alert("Kunde inte ändra PIN");
-      return;
-    }
+    try { await api("updateTenantPin", { houseId: house.id, tenantId: id, pin: editPin.trim() }); } catch (error) { alert(error.message); return; }
 
     await loadTenants();
     setEditingTenantId(null);
@@ -1281,15 +1052,7 @@ const [maxSlotsPerDay, setMaxSlotsPerDay] = useState(
   async function deleteTenant(id) {
     if (!window.confirm("Ta bort hyresgästen?")) return;
 
-    const { error } = await supabase
-      .from("tenants")
-      .delete()
-      .eq("id", id);
-
-    if (error) {
-      alert("Kunde inte ta bort hyresgästen");
-      return;
-    }
+    try { await api("deleteTenant", { houseId: house.id, tenantId: id }); } catch (error) { alert(error.message); return; }
 
     await loadTenants();
     alert("Hyresgäst borttagen");
@@ -1298,34 +1061,14 @@ const [maxSlotsPerDay, setMaxSlotsPerDay] = useState(
 async function deleteBooking(id) {
   if (!window.confirm("Ta bort bokningen?")) return;
 
-  const { error } = await supabase
-    .from("bookings")
-    .delete()
-    .eq("id", id);
-
-  if (error) {
-    console.log("DELETE BOOKING ERROR:", error);
-    alert("Kunde inte ta bort bokningen");
-    return;
-  }
+  try { await api("cancelBooking", { bookingId: id }); } catch (error) { alert(error.message); return; }
 
   await loadBookings();
   alert("Bokning borttagen");
 }
 
 async function saveBookingRules() {
-  const { error } = await supabase
-    .from("houses")
-    .update({
-      max_booking_days: Number(maxBookingDays),
-      max_slots_per_day: Number(maxSlotsPerDay),
-    })
-    .eq("id", house.id);
-
-  if (error) {
-    alert("Kunde inte spara reglerna");
-    return;
-  }
+  try { await api("updateHouse", { houseId: house.id, max_booking_days: Number(maxBookingDays), max_slots_per_day: Number(maxSlotsPerDay) }); } catch (error) { alert(error.message); return; }
 
   alert("Bokningsregler sparade");
 }
@@ -1350,39 +1093,9 @@ function removeWashSlot(index) {
 }
 
 async function saveWashSlots() {
-  const { error } = await supabase
-    .from("houses")
-    .update({ wash_slots: washSlots })
-    .eq("id", house.id);
-
-  if (error) {
-    alert("Kunde inte spara tvättpassen");
-    return;
-  }
+  try { await api("updateHouse", { houseId: house.id, wash_slots: washSlots }); } catch (error) { alert(error.message); return; }
 
   alert("Tvättpass sparade");
-}
-
-async function loadMonthBookings() {
-  const monthStart = selectedDate.slice(0, 8) + "01";
-
-  const daysInMonth = new Date(
-    Number(selectedDate.slice(0, 4)),
-    Number(selectedDate.slice(5, 7)),
-    0
-  ).getDate();
-
-  const monthEnd =
-    selectedDate.slice(0, 8) + String(daysInMonth).padStart(2, "0");
-
-  const { data } = await supabase
-    .from("bookings")
-    .select("*")
-    .eq("house_id", house.id)
-    .gte("date", monthStart)
-    .lte("date", monthEnd);
-
-  setMonthBookings(data || []);
 }
 
 const firstDay = new Date(selectedDate.slice(0, 7) + "-01").getDay();
