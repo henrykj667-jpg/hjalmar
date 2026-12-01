@@ -999,6 +999,7 @@ const [maxSlotsPerDay, setMaxSlotsPerDay] = useState(
 
   const [editingTenantId, setEditingTenantId] = useState(null);
   const [editPin, setEditPin] = useState("");
+  const [newLandlordPin, setNewLandlordPin] = useState("");
 
   useEffect(() => {
     const monthStart = selectedDate.slice(0, 8) + "01";
@@ -1071,6 +1072,14 @@ async function saveBookingRules() {
   try { await api("updateHouse", { houseId: house.id, max_booking_days: Number(maxBookingDays), max_slots_per_day: Number(maxSlotsPerDay) }); } catch (error) { alert(error.message); return; }
 
   alert("Bokningsregler sparade");
+}
+
+async function changeLandlordPin() {
+  if (!/^\d{4,8}$/.test(newLandlordPin)) { alert("PIN måste bestå av 4–8 siffror"); return; }
+  try { await api("updateLandlordPin", { houseId: house.id, pin: newLandlordPin }); }
+  catch (error) { alert(error.message); return; }
+  setNewLandlordPin("");
+  alert("Hyresvärdens PIN är uppdaterad. Använd den nya koden nästa gång du loggar in.");
 }
 
 function addWashSlot() {
@@ -1228,6 +1237,13 @@ function changeMonth(monthChange) {
           <p style={{ ...pageText, textAlign: "left", marginBottom: "6px", marginTop: "4px" }}>Max antal pass samma dag</p>
           <input style={inputStyle} type="number" min="1" value={maxSlotsPerDay} onChange={(e) => setMaxSlotsPerDay(e.target.value)} />
           <button style={primaryButton} onClick={saveBookingRules}>Spara bokningsregler</button>
+        </div>
+
+        <div style={sectionStyle}>
+          <h3 style={sectionTitle}>🔐 Byt hyresvärds-PIN</h3>
+          <p style={{ ...pageText, textAlign: "left" }}>Byt koden om den kan ha blivit känd. Ändringen gäller företagets samtliga fastigheter.</p>
+          <input style={inputStyle} type="password" inputMode="numeric" placeholder="Ny PIN (4–8 siffror)" value={newLandlordPin} onChange={(e) => setNewLandlordPin(e.target.value)} />
+          <button style={primaryButton} onClick={changeLandlordPin}>Byt PIN</button>
         </div>
 
         <button style={backButton} onClick={() => setView("landlordHome")}>← Till mina fastigheter</button>
