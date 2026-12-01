@@ -158,9 +158,9 @@ function StartPage({ setView }) {
 }
 
 function TenantLogin({ setView, setLoggedInTenant, setCurrentHouse }) {
-  const [city, setCity] = useState("");
-  const [address, setAddress] = useState("");
-  const [name, setName] = useState("");
+  const [city, setCity] = useState(() => localStorage.getItem("hjalmarCity") || "");
+  const [address, setAddress] = useState(() => localStorage.getItem("hjalmarAddress") || "");
+  const [name, setName] = useState(() => localStorage.getItem("hjalmarTenantName") || "");
   const [pin, setPin] = useState("");
 
   return (
@@ -205,6 +205,9 @@ function TenantLogin({ setView, setLoggedInTenant, setCurrentHouse }) {
           onClick={async () => {
             try {
               const result = await api("loginTenant", { city, address, name, pin });
+              localStorage.setItem("hjalmarCity", city.trim());
+              localStorage.setItem("hjalmarAddress", address.trim());
+              localStorage.setItem("hjalmarTenantName", name.trim());
               setSessionToken(result.token); setLoggedInTenant(result.tenant); setCurrentHouse(result.house); setView("tenantHome");
             } catch (error) { alert(error.message); }
           }}
