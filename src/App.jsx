@@ -50,7 +50,9 @@ const [selectedLandlordHouse, setSelectedLandlordHouse] = useState(null);
   }, []);
 
   return (
-    <>
+    <div className="hj-app">
+      <AppHeader view={view} setView={setView} />
+      <main id="hjalmar-content">
       {view === "start" && <StartPage setView={setView} />}
 
       {view === "tenant" && (
@@ -102,57 +104,100 @@ const [selectedLandlordHouse, setSelectedLandlordHouse] = useState(null);
 )}
 
       {view === "admin" && <AdminPage setView={setView} />}
-    </>
+      </main>
+    </div>
+  );
+}
+
+function Icon({ name }) {
+  const shapes = {
+    wash: <><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 8h18M7 5.5h.01M10 5.5h.01"/><circle cx="12" cy="14" r="4"/><path d="M8.6 14.8c1-.7 2.2-.8 3.4-.2 1.2.6 2.4.5 3.4-.2"/></>,
+    person: <><circle cx="12" cy="7" r="3.3"/><path d="M4.5 21v-2a7.5 7.5 0 0 1 15 0v2"/></>,
+    house: <><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 7h1m4 0h1m-6 4h1m4 0h1m-6 4h1m4 0h1m-4 6v-3h2v3"/></>,
+    lock: <><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></>,
+    calendar: <><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4m8-4v4m-9 7h1m4 0h1m4 0h1m-11 3h1m4 0h1"/></>,
+    check: <path d="m5 12 4 4L19 6"/>,
+    trash: <><path d="M3 6h18m-2 0-1 14H6L5 6m4 0V3h6v3m-5 3v7m4-7v7"/></>,
+  };
+  return <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{shapes[name]}</svg>;
+}
+
+function useAccessibleDialogs(dialogKey) {
+  useEffect(() => {
+    const dialogs = [...document.querySelectorAll(".hj-dialog[role='dialog']")];
+    const dialog = dialogs.at(-1);
+    if (!dialog) return undefined;
+    const previouslyFocused = document.activeElement;
+    const focusables = () => [...dialog.querySelectorAll("button:not(:disabled), select:not(:disabled), input:not(:disabled)")];
+    const dismiss = [...focusables()].reverse().find((element) => /^(Avbryt|Behåll bokningen|OK|Klart)$/.test(element.textContent.trim()));
+    const frame = requestAnimationFrame(() => (dismiss || focusables()[0])?.focus());
+    function keepFocus(event) {
+      if (event.key === "Escape" && dismiss && !dismiss.disabled) {
+        event.preventDefault();
+        dismiss.click();
+      } else if (event.key === "Tab") {
+        const controls = focusables();
+        if (!controls.length) { event.preventDefault(); return; }
+        const first = controls[0];
+        const last = controls.at(-1);
+        if (!dialog.contains(document.activeElement) || (event.shiftKey ? document.activeElement === first : document.activeElement === last)) {
+          event.preventDefault();
+          (event.shiftKey ? last : first).focus();
+        }
+      }
+    }
+    document.addEventListener("keydown", keepFocus);
+    return () => {
+      cancelAnimationFrame(frame);
+      document.removeEventListener("keydown", keepFocus);
+      if (previouslyFocused instanceof HTMLElement && previouslyFocused.isConnected) previouslyFocused.focus();
+    };
+  }, [dialogKey]);
+}
+
+function AppHeader({ view, setView }) {
+  return (
+    <header className="hj-header">
+      <div className="hj-header-inner">
+        <span className="hj-brand"><span className="hj-mark"><Icon name="wash" /></span>HJALMAR</span>
+        {["tenantHome", "booking", "manual"].includes(view) && (
+          <nav className="hj-nav" aria-label="Hyresgästens navigation">
+            <button type="button" aria-current={view === "tenantHome" ? "page" : undefined} onClick={() => setView("tenantHome")}>Översikt</button>
+            <button type="button" aria-current={view === "booking" ? "page" : undefined} onClick={() => setView("booking")}>Boka</button>
+          </nav>
+        )}
+      </div>
+    </header>
   );
 }
 
 function StartPage({ setView }) {
   return (
-    <div style={hero}>
-      <div style={softShade} />
-
-      <div style={heroContent}>
-        <div style={brandBox}>
-          <div style={logoIcon}>🧺</div>
-          <div style={logoText}>HJALMAR</div>
-          <p style={tagline}>Boka tvättstugan, enkelt.</p>
-        </div>
-
-        <button
-          style={heroButton}
-          onClick={() => {
-            window.history.pushState({}, "");
-            setView("tenant");
-          }}
-        >
-          <span style={buttonIcon}>👤</span>
-          <span>Hyresgäst</span>
-          <span style={buttonArrow}>›</span>
-        </button>
-
-        <button
-          style={heroButton}
-          onClick={() => {
-            window.history.pushState({}, "");
-            setView("landlord");
-          }}
-        >
-          <span style={buttonIcon}>🏢</span>
-          <span>Hyresvärd</span>
-          <span style={buttonArrow}>›</span>
-        </button>
-
-        <button
-          style={adminButton}
-          onClick={() => {
-            window.history.pushState({}, "");
-            setView("admin");
-          }}
-        >
-          <span>🔒</span>
-          <span>Admin</span>
-        </button>
+    <div className="hj-landing">
+      <div className="hj-landing-grid">
+        <section className="hj-cover" aria-labelledby="hj-home-title">
+          <div className="hj-kicker"><Icon name="calendar" /> Digital tvättstugebokning</div>
+          <h1 id="hj-home-title">Boka tvättstugan, enkelt.</h1>
+          <p>Hitta en ledig tid och se dina bokningar. Direkt i mobilen.</p>
+        </section>
+        <section className="hj-access" aria-labelledby="hj-access-title">
+          <div className="hj-kicker">Kom igång</div>
+          <h2 id="hj-access-title">Logga in</h2>
+          <p>Välj hur du vill använda HJALMAR.</p>
+          <div className="hj-access-actions">
+            <button className="hj-role hj-prominent" onClick={() => { window.history.pushState({}, ""); setView("tenant"); }}>
+              <Icon name="person" /><span>Hyresgäst</span>
+            </button>
+            <button className="hj-role" onClick={() => { window.history.pushState({}, ""); setView("landlord"); }}>
+              <Icon name="house" /><span>Hyresvärd</span>
+            </button>
+            <button className="hj-admin hj-secondary" style={backButton} onClick={() => { window.history.pushState({}, ""); setView("admin"); }}>
+              <Icon name="lock" /> Admin
+            </button>
+          </div>
+        </section>
       </div>
+      <footer className="hj-footer">HJALMAR · Din digitala tvättstuga</footer>
     </div>
   );
 }
@@ -162,58 +207,63 @@ function TenantLogin({ setView, setLoggedInTenant, setCurrentHouse }) {
   const [address, setAddress] = useState(() => localStorage.getItem("hjalmarAddress") || "");
   const [name, setName] = useState(() => localStorage.getItem("hjalmarTenantName") || "");
   const [pin, setPin] = useState("");
+  const [feedback, setFeedback] = useState("");
+  const [pending, setPending] = useState(false);
 
   return (
     <div style={pageContainer}>
-      <div style={card}>
+      <div className="hj-card" style={card}>
         <h2 style={pageTitle}>Hyresgäst</h2>
         <p style={pageText}>Logga in till din tvättstuga.</p>
 
-        <input
-          style={inputStyle}
-          placeholder="Stad"
+        <label className="hj-field"><span className="hj-field-label">Stad</span>
+<input style={inputStyle} placeholder="Stad"
           value={city}
-          onChange={(e) => setCity(e.target.value)}
-        />
+          onChange={(e) => setCity(e.target.value)} id="hj-login-city" />
+</label>
 
-        <input
-          style={inputStyle}
-          placeholder="Adress"
+        <label className="hj-field"><span className="hj-field-label">Adress</span>
+<input style={inputStyle} placeholder="Adress"
           value={address}
-          onChange={(e) => setAddress(e.target.value)}
-        />
+          onChange={(e) => setAddress(e.target.value)} id="hj-login-street" />
+</label>
 
-<input
-  style={inputStyle}
-  placeholder="Namn"
+<label className="hj-field"><span className="hj-field-label">Namn</span>
+<input style={inputStyle} placeholder="Namn"
   value={name}
-  onChange={(e) => setName(e.target.value)}
-/>
+  onChange={(e) => setName(e.target.value)} id="hj-login-name" />
+</label>
 
-        <input
-          style={inputStyle}
-          placeholder="PIN-kod"
+        <label className="hj-field"><span className="hj-field-label">PIN-kod</span>
+<input style={inputStyle} placeholder="PIN-kod"
           type="password"
           inputMode="numeric"
           maxLength="4"
           value={pin}
-          onChange={(e) => setPin(e.target.value)}
-        />
+          onChange={(e) => setPin(e.target.value)} id="hj-login-pin" />
+</label>
 
         <button
           style={primaryButton}
+          className="hj-primary"
+          aria-busy={pending}
+          disabled={pending}
           onClick={async () => {
+            if (pending) return;
+            setFeedback("");
+            setPending(true);
             try {
               const result = await api("loginTenant", { city, address, name, pin });
               localStorage.setItem("hjalmarCity", city.trim());
               localStorage.setItem("hjalmarAddress", address.trim());
               localStorage.setItem("hjalmarTenantName", name.trim());
               setSessionToken(result.token); setLoggedInTenant(result.tenant); setCurrentHouse(result.house); setView("tenantHome");
-            } catch (error) { alert(error.message); }
+            } catch (error) { setFeedback(error.message); } finally { setPending(false); }
           }}
         >
-          Logga in
+          {pending ? "Loggar in…" : "Logga in"}
         </button>
+        {feedback && <p className="hj-feedback" role="alert">{feedback}</p>}
 
         <button style={backButton} onClick={() => setView("start")}>
           ← Tillbaka
@@ -225,12 +275,14 @@ function TenantLogin({ setView, setLoggedInTenant, setCurrentHouse }) {
 
 function TenantHome({ setView, tenant, house }) {
   const [upcomingBookings, setUpcomingBookings] = useState([]);
+  const [upcomingStatus, setUpcomingStatus] = useState("loading");
+  const [homeFeedback, setHomeFeedback] = useState(null);
 
   useEffect(() => {
     const today = getLocalDateString();
     api("listBookings", { houseId: house.id, from: today, limit: 10 })
-      .then(({ bookings }) => setUpcomingBookings(bookings.filter((booking) => isBookingActive(booking))))
-      .catch(() => setUpcomingBookings([]));
+      .then(({ bookings }) => { setUpcomingBookings(bookings.filter((booking) => isBookingActive(booking))); setUpcomingStatus("ready"); })
+      .catch(() => { setUpcomingBookings([]); setUpcomingStatus("error"); });
   }, [house.id]);
 
   async function loadUpcomingBookings() {
@@ -242,13 +294,15 @@ function TenantHome({ setView, tenant, house }) {
   async function cancelUpcomingBooking(bookingId) {
     if (!window.confirm("Vill du verkligen avboka tiden?")) return;
 
-    try { await api("cancelBooking", { bookingId }); } catch (error) { alert(error.message); return; }
+    setHomeFeedback(null);
+    try { await api("cancelBooking", { bookingId }); } catch (error) { setHomeFeedback({ error: error.message }); return; }
 
     await loadUpcomingBookings();
+    setHomeFeedback({ message: "Tvättiden är avbokad." });
   }
 
-  const nextBooking = upcomingBookings[0];
-  const laterBookings = upcomingBookings.slice(1);
+  const nextBooking = upcomingBookings.find((booking) => booking.tenant_id === tenant.id);
+  const laterBookings = upcomingBookings.filter((booking) => booking.id !== nextBooking?.id);
 
   function renderBookingCard(booking, featured = false) {
     const isMine = booking.tenant_id === tenant.id;
@@ -260,105 +314,37 @@ function TenantHome({ setView, tenant, house }) {
       .toUpperCase();
 
     return (
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: "14px",
-          padding: featured ? "17px" : "14px",
-          borderRadius: "18px",
-          background: isMine
-            ? "linear-gradient(135deg, #e8f1ff, #dbeafe)"
-            : "#f8fafc",
-          border: isMine ? "1px solid #93c5fd" : "1px solid #e5e7eb",
-          boxShadow: featured ? "0 8px 22px rgba(31, 111, 235, 0.12)" : "none",
-        }}
-      >
-        <div
-          style={{
-            width: featured ? "58px" : "52px",
-            minWidth: featured ? "58px" : "52px",
-            height: featured ? "62px" : "56px",
-            borderRadius: "14px",
-            background: isMine ? "#1f6feb" : "#64748b",
-            color: "white",
-            display: "flex",
-            flexDirection: "column",
-            justifyContent: "center",
-            alignItems: "center",
-          }}
-        >
-          <strong style={{ fontSize: featured ? "22px" : "19px", lineHeight: 1 }}>
-            {day}
-          </strong>
-          <span style={{ fontSize: "11px", fontWeight: "800", marginTop: "5px" }}>
-            {month}
-          </span>
+      <article className="hj-booking-card" data-own={isMine} data-featured={featured}>
+        <div className="hj-date-badge" aria-hidden="true"><strong>{day}</strong><small>{month}</small></div>
+        <div className="hj-booking-meta">
+          <div className="hj-detail">{getFriendlyBookingDate(booking.date)}</div>
+          <div className="hj-time">{booking.start_time.slice(0, 5)}–{booking.end_time.slice(0, 5)}</div>
+          <div className="hj-detail">{booking.name}{isMine ? " · Din bokning" : ""}</div>
+          {isMine && <button className="hj-warning-button" style={{ marginTop: 8 }} onClick={() => cancelUpcomingBooking(booking.id)}>Avboka</button>}
         </div>
-
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ color: "#475569", fontSize: "13px", fontWeight: "700" }}>
-            {getFriendlyBookingDate(booking.date)}
-          </div>
-          <div style={{ color: "#102f70", fontSize: featured ? "20px" : "17px", fontWeight: "900" }}>
-            {booking.start_time.slice(0, 5)}–{booking.end_time.slice(0, 5)}
-          </div>
-          <div style={{ color: "#64748b", fontSize: "13px", marginTop: "2px" }}>
-            {booking.name}{isMine ? " · Din bokning" : ""}
-          </div>
-
-          {isMine && (
-            <button
-              onClick={() => cancelUpcomingBooking(booking.id)}
-              style={{
-                marginTop: "9px",
-                padding: "7px 12px",
-                borderRadius: "9px",
-                border: "1px solid #fecaca",
-                background: "white",
-                color: "#dc2626",
-                fontWeight: "700",
-                cursor: "pointer",
-              }}
-            >
-              Avboka
-            </button>
-          )}
-        </div>
-      </div>
+      </article>
     );
   }
 
   return (
     <div style={pageContainer}>
-      <div style={card}>
-        <h2 style={pageTitle}>Välkommen {tenant?.name}</h2>
-        <p style={pageText}>
-          {house?.address}, {house?.city}
-        </p>
+      <div className="hj-card" style={card}>
+        <div className="hj-page-intro">
+          <span className="hj-kicker">Din tvättstuga</span>
+          <h2 style={pageTitle}>Välkommen {tenant?.name}</h2>
+          <p>{house?.address}, {house?.city}</p>
+        </div>
+        <h3 style={{ marginBottom: 0 }}>Din nästa tvättid</h3>
 
-        <h3 style={{ marginBottom: 0 }}>📅 Nästa tvättid</h3>
-
-        {!nextBooking ? (
-          <div
-            style={{
-              padding: "22px 18px",
-              borderRadius: "18px",
-              background: "#f8fafc",
-              border: "1px dashed #cbd5e1",
-              textAlign: "center",
-              color: "#64748b",
-            }}
-          >
-            <div style={{ fontSize: "30px", marginBottom: "7px" }}>🧺</div>
-            <strong style={{ color: "#334155" }}>Inga kommande bokningar</strong>
-            <div style={{ fontSize: "14px", marginTop: "4px" }}>
-              Tvättstugan väntar!
-            </div>
-          </div>
-        ) : (
-          renderBookingCard(nextBooking, true)
-        )}
+        {upcomingStatus === "loading" ? <p role="status" className="hj-status">Hämtar kommande tvättider…</p>
+          : upcomingStatus === "error" ? <p role="alert" className="hj-feedback">Det gick inte att hämta kommande tvättider.</p>
+          : nextBooking ? renderBookingCard(nextBooking, true)
+          : <div className="hj-empty">Ingen egen bokning bland de kommande tider som visas.</div>}
+        {homeFeedback?.error && <p className="hj-feedback" role="alert">{homeFeedback.error}</p>}
+        {homeFeedback?.message && <p className="hj-status" role="status">{homeFeedback.message}</p>}
+        <button className="hj-primary" style={primaryButton} onClick={() => setView("booking")}>
+          + Boka ny tvättid
+        </button>
 
         {laterBookings.length > 0 && (
           <>
@@ -371,15 +357,12 @@ function TenantHome({ setView, tenant, house }) {
           </>
         )}
 
-        <button style={primaryButton} onClick={() => setView("booking")}>
-          + Boka ny tvättid
-        </button>
 
         <button
   style={primaryButton}
   onClick={() => setView("manual")}
 >
-  ❓ Hjälp / Instruktioner
+  Hjälp och instruktioner
 </button>
 
 <button
@@ -409,6 +392,10 @@ function BookingPage({ setView, tenant, house }) {
   const [recurringCount, setRecurringCount] = useState(4);
   const [recurringSaving, setRecurringSaving] = useState(false);
   const [recurringResult, setRecurringResult] = useState(null);
+  const [bookingFeedback, setBookingFeedback] = useState("");
+  const [loadingDate, setLoadingDate] = useState(null);
+  const [dialogFeedback, setDialogFeedback] = useState("");
+  useAccessibleDialogs(recurringSlot ? "repeat" : recurringResult ? "repeat-result" : cancelTarget ? "cancel" : cancelConfirmation ? "cancel-result" : bookingConfirmation ? "book-result" : null);
 
   const washSlots = house?.wash_slots || [
     { start: "07:00", end: "14:00" },
@@ -426,11 +413,23 @@ function BookingPage({ setView, tenant, house }) {
   useEffect(() => {
     const monthStart = selectedDate.slice(0, 8) + "01";
     const monthEnd = selectedDate.slice(0, 8) + String(daysInMonth).padStart(2, "0");
+    let current = true;
+    setLoadingDate(null);
+    setBookingFeedback("");
     Promise.all([
       api("listBookings", { houseId: house.id, date: selectedDate }),
       api("listBookings", { houseId: house.id, from: monthStart, to: monthEnd }),
-    ]).then(([day, month]) => { setBookings(day.bookings); setMonthBookings(month.bookings); })
-      .catch(() => { setBookings([]); setMonthBookings([]); });
+    ]).then(([day, month]) => {
+      if (!current) return;
+      setBookings(day.bookings);
+      setMonthBookings(month.bookings);
+    }).catch(() => {
+      if (!current) return;
+      setBookings([]);
+      setMonthBookings([]);
+      setBookingFeedback("Det gick inte att hämta tvättider. Prova att välja datum igen.");
+    }).finally(() => { if (current) setLoadingDate(selectedDate); });
+    return () => { current = false; };
   }, [selectedDate, daysInMonth, house.id]);
 
   async function loadBookings() {
@@ -445,8 +444,9 @@ function BookingPage({ setView, tenant, house }) {
   }
 
   async function bookSlot(startTime, endTime) {
+    setBookingFeedback("");
     try { await api("book", { date: selectedDate, start: startTime, end: endTime }); }
-    catch (error) { alert(error.message); return; }
+    catch (error) { setBookingFeedback(error.message); return; }
 
     await loadBookings();
     await loadMonthBookings();
@@ -456,6 +456,7 @@ function BookingPage({ setView, tenant, house }) {
   async function bookRecurringSlot() {
     if (!recurringSlot || recurringSaving) return;
     setRecurringSaving(true);
+    setDialogFeedback("");
     try {
       const start = new Date(selectedDate + "T12:00:00");
       const dates = Array.from({ length: recurringCount }, (_, i) => {
@@ -464,11 +465,11 @@ function BookingPage({ setView, tenant, house }) {
         return getLocalDateString(day);
       });
       if (new Date(selectedDate + "T" + recurringSlot.end + ":00") <= new Date()) {
-        alert("Välj ett tvättpass som inte redan har passerat.");
+        setDialogFeedback("Välj ett tvättpass som inte redan har passerat.");
         return;
       }
       try { await api("book", { dates, start: recurringSlot.start, end: recurringSlot.end }); }
-      catch (error) { alert(error.message); return; }
+      catch (error) { setDialogFeedback(error.message); return; }
       setRecurringSlot(null);
       setRecurringResult({ dates, start: recurringSlot.start, end: recurringSlot.end });
       await loadBookings();
@@ -479,7 +480,8 @@ function BookingPage({ setView, tenant, house }) {
   }
 
   async function cancelBooking(booking) {
-    try { await api("cancelBooking", { bookingId: booking.id }); } catch (error) { alert(error.message); return; }
+    setDialogFeedback("");
+    try { await api("cancelBooking", { bookingId: booking.id }); } catch (error) { setDialogFeedback(error.message); return; }
 
     await loadBookings();
     await loadMonthBookings();
@@ -497,11 +499,11 @@ function BookingPage({ setView, tenant, house }) {
 
   return (
     <div style={pageContainer}>
-      <div style={card}>
+      <div className="hj-card" style={card}>
         {recurringSlot && (
-          <div style={{ position: "fixed", inset: 0, zIndex: 10000, background: "rgba(15,23,42,.5)", backdropFilter: "blur(4px)", display: "flex", alignItems: "center", justifyContent: "center", padding: "20px" }} onClick={() => !recurringSaving && setRecurringSlot(null)}>
-            <div style={{ width: "100%", maxWidth: "360px", background: "white", borderRadius: "24px", padding: "24px", boxShadow: "0 24px 70px rgba(15,23,42,.25)" }} onClick={(e) => e.stopPropagation()}>
-              <h2 style={{ color: "#102f70", textAlign: "center" }}>🔁 Återkommande tvättid</h2>
+          <div className="hj-dialog-layer" style={{ position: "fixed", inset: 0, zIndex: 10000, background: "rgba(15,23,42,.5)", backdropFilter: "blur(4px)", display: "flex", alignItems: "center", justifyContent: "center", padding: "20px" }} onClick={() => !recurringSaving && setRecurringSlot(null)}>
+            <div className="hj-dialog" role="dialog" aria-modal="true" aria-labelledby="hj-dialog-repeat" style={{ width: "100%", maxWidth: "360px", background: "white", borderRadius: "24px", padding: "24px", boxShadow: "0 24px 70px rgba(15,23,42,.25)" }} onClick={(e) => e.stopPropagation()}>
+              <h2 id="hj-dialog-repeat" style={{ color: "#102f70", textAlign: "center" }}>Återkommande tvättid</h2>
               <p style={{ color: "#64748b", textAlign: "center", fontSize: "14px" }}>Samma veckodag och tid, högst fyra tillfällen. En aktiv bokningsdag per vecka som standard.</p>
               <div style={{ background: "#eff6ff", borderRadius: "14px", padding: "14px", color: "#102f70", marginBottom: "14px" }}>
                 <strong>{getFriendlyBookingDate(selectedDate)}</strong>
@@ -516,34 +518,36 @@ function BookingPage({ setView, tenant, house }) {
                 <option value={2}>2 tillfällen</option><option value={3}>3 tillfällen</option><option value={4}>4 tillfällen</option>
               </select>
               <p style={{ color: "#64748b", fontSize: "12px" }}>Alla tillfällen måste vara lediga och följa veckans bokningsgräns. Hela serien bokas samtidigt. Tiderna kan avbokas var för sig.</p>
-              <button style={primaryButton} disabled={recurringSaving} onClick={bookRecurringSlot}>{recurringSaving ? "Bokar…" : "Boka återkommande"}</button>
+              {dialogFeedback && <p className="hj-feedback" role="alert">{dialogFeedback}</p>}
+              <button className="hj-primary" style={primaryButton} disabled={recurringSaving} onClick={bookRecurringSlot}>{recurringSaving ? "Bokar…" : "Boka återkommande"}</button>
               <button style={backButton} disabled={recurringSaving} onClick={() => setRecurringSlot(null)}>Avbryt</button>
             </div>
           </div>
         )}
         {recurringResult && (
-          <div style={{ position: "fixed", inset: 0, zIndex: 10000, background: "rgba(15,23,42,.5)", display: "flex", alignItems: "center", justifyContent: "center", padding: "20px" }} onClick={() => setRecurringResult(null)}>
-            <div style={{ width: "100%", maxWidth: "360px", background: "white", borderRadius: "24px", padding: "24px", textAlign: "center" }} onClick={(e) => e.stopPropagation()}>
-              <div style={{ fontSize: "40px", color: "#15803d" }}>✓</div>
-              <h2 style={{ color: "#102f70" }}>Tiderna är bokade!</h2>
+          <div className="hj-dialog-layer" style={{ position: "fixed", inset: 0, zIndex: 10000, background: "rgba(15,23,42,.5)", display: "flex", alignItems: "center", justifyContent: "center", padding: "20px" }} onClick={() => setRecurringResult(null)}>
+            <div className="hj-dialog" role="dialog" aria-modal="true" aria-labelledby="hj-dialog-repeat-result" style={{ width: "100%", maxWidth: "360px", background: "white", borderRadius: "24px", padding: "24px", textAlign: "center" }} onClick={(e) => e.stopPropagation()}>
+              <div style={{ fontSize: "40px", color: "#15803d" }}><Icon name="check" /></div>
+              <h2 id="hj-dialog-repeat-result" style={{ color: "#102f70" }}>Tiderna är bokade!</h2>
               <p style={{ color: "#64748b" }}>{recurringResult.dates.length} återkommande tvättider:</p>
               <div style={{ background: "#f8fafc", borderRadius: "14px", padding: "12px", textAlign: "left", color: "#334155" }}>
-                {recurringResult.dates.map((date) => <div key={date} style={{ padding: "5px 0" }}>📅 {getFriendlyBookingDate(date)} · {recurringResult.start}–{recurringResult.end}</div>)}
+                {recurringResult.dates.map((date) => <div key={date} style={{ padding: "5px 0" }}>{getFriendlyBookingDate(date)} · {recurringResult.start}–{recurringResult.end}</div>)}
               </div>
               <button style={primaryButton} onClick={() => setRecurringResult(null)}>Klart</button>
             </div>
           </div>
         )}
         {cancelTarget && (
-          <div style={{ position: "fixed", inset: 0, zIndex: 10000, background: "rgba(15, 23, 42, 0.48)", backdropFilter: "blur(4px)", display: "flex", alignItems: "center", justifyContent: "center", padding: "20px" }} onClick={() => setCancelTarget(null)}>
-            <div style={{ width: "100%", maxWidth: "360px", background: "white", borderRadius: "26px", padding: "28px 24px 22px", textAlign: "center", boxShadow: "0 24px 70px rgba(15, 23, 42, 0.28)" }} onClick={(e) => e.stopPropagation()}>
-              <div style={{ width: "68px", height: "68px", margin: "0 auto 16px", borderRadius: "50%", background: "#fee2e2", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "30px" }}>🗑️</div>
-              <h2 style={{ margin: "0 0 8px", color: "#102f70", fontSize: "24px" }}>Avboka tvättid?</h2>
+          <div className="hj-dialog-layer" style={{ position: "fixed", inset: 0, zIndex: 10000, background: "rgba(15, 23, 42, 0.48)", backdropFilter: "blur(4px)", display: "flex", alignItems: "center", justifyContent: "center", padding: "20px" }} onClick={() => setCancelTarget(null)}>
+            <div className="hj-dialog" role="dialog" aria-modal="true" aria-labelledby="hj-dialog-cancel" style={{ width: "100%", maxWidth: "360px", background: "white", borderRadius: "26px", padding: "28px 24px 22px", textAlign: "center", boxShadow: "0 24px 70px rgba(15, 23, 42, 0.28)" }} onClick={(e) => e.stopPropagation()}>
+              <div style={{ width: "68px", height: "68px", margin: "0 auto 16px", borderRadius: "50%", background: "#fee2e2", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "30px" }}><Icon name="trash" /></div>
+              <h2 id="hj-dialog-cancel" style={{ margin: "0 0 8px", color: "#102f70", fontSize: "24px" }}>Avboka tvättid?</h2>
               <p style={{ margin: "0 0 18px", color: "#64748b", fontSize: "14px" }}>Tiden blir ledig för andra hyresgäster.</p>
               <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: "16px", padding: "14px", marginBottom: "18px" }}>
                 <strong style={{ color: "#102f70" }}>{getFriendlyBookingDate(cancelTarget.date)}</strong>
                 <div style={{ color: "#334155", marginTop: "5px", fontWeight: "800", fontSize: "18px" }}>{cancelTarget.start_time.slice(0,5)}–{cancelTarget.end_time.slice(0,5)}</div>
               </div>
+              {dialogFeedback && <p className="hj-feedback" role="alert">{dialogFeedback}</p>}
               <button onClick={() => cancelBooking(cancelTarget)} style={{ width: "100%", border: "none", borderRadius: "14px", padding: "14px", background: "#dc2626", color: "white", fontSize: "16px", fontWeight: "800", cursor: "pointer", marginBottom: "10px" }}>Avboka tiden</button>
               <button onClick={() => setCancelTarget(null)} style={{ width: "100%", border: "none", borderRadius: "14px", padding: "13px", background: "#f1f5f9", color: "#1f6feb", fontSize: "15px", fontWeight: "800", cursor: "pointer" }}>Behåll bokningen</button>
             </div>
@@ -551,10 +555,10 @@ function BookingPage({ setView, tenant, house }) {
         )}
 
         {cancelConfirmation && (
-          <div style={{ position: "fixed", inset: 0, zIndex: 10000, background: "rgba(15, 23, 42, 0.48)", backdropFilter: "blur(4px)", display: "flex", alignItems: "center", justifyContent: "center", padding: "20px" }} onClick={() => setCancelConfirmation(null)}>
-            <div style={{ width: "100%", maxWidth: "360px", background: "white", borderRadius: "26px", padding: "28px 24px 22px", textAlign: "center", boxShadow: "0 24px 70px rgba(15, 23, 42, 0.28)" }} onClick={(e) => e.stopPropagation()}>
-              <div style={{ width: "72px", height: "72px", margin: "0 auto 16px", borderRadius: "50%", background: "linear-gradient(135deg, #dcfce7, #bbf7d0)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "36px", color: "#15803d", fontWeight: "900" }}>✓</div>
-              <h2 style={{ margin: "0 0 8px", color: "#102f70", fontSize: "24px" }}>Tvättiden är avbokad!</h2>
+          <div className="hj-dialog-layer" style={{ position: "fixed", inset: 0, zIndex: 10000, background: "rgba(15, 23, 42, 0.48)", backdropFilter: "blur(4px)", display: "flex", alignItems: "center", justifyContent: "center", padding: "20px" }} onClick={() => setCancelConfirmation(null)}>
+            <div className="hj-dialog" role="dialog" aria-modal="true" aria-labelledby="hj-dialog-cancel-result" style={{ width: "100%", maxWidth: "360px", background: "white", borderRadius: "26px", padding: "28px 24px 22px", textAlign: "center", boxShadow: "0 24px 70px rgba(15, 23, 42, 0.28)" }} onClick={(e) => e.stopPropagation()}>
+              <div style={{ width: "72px", height: "72px", margin: "0 auto 16px", borderRadius: "50%", background: "linear-gradient(135deg, #dcfce7, #bbf7d0)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "36px", color: "#15803d", fontWeight: "900" }}><Icon name="check" /></div>
+              <h2 id="hj-dialog-cancel-result" style={{ margin: "0 0 8px", color: "#102f70", fontSize: "24px" }}>Tvättiden är avbokad!</h2>
               <p style={{ margin: "0 0 18px", color: "#64748b", fontSize: "14px" }}>Tiden är nu ledig och kan bokas av andra.</p>
               <div style={{ background: "#f8fafc", border: "1px solid #e2e8f0", borderRadius: "16px", padding: "14px", marginBottom: "18px" }}>
                 <strong style={{ color: "#102f70" }}>{getFriendlyBookingDate(cancelConfirmation.date)}</strong>
@@ -567,6 +571,7 @@ function BookingPage({ setView, tenant, house }) {
 
         {bookingConfirmation && (
           <div
+            className="hj-dialog-layer"
             style={{
               position: "fixed",
               inset: 0,
@@ -581,6 +586,7 @@ function BookingPage({ setView, tenant, house }) {
             onClick={() => setBookingConfirmation(null)}
           >
             <div
+              className="hj-dialog" role="dialog" aria-modal="true" aria-labelledby="hj-dialog-booking-result"
               style={{
                 width: "100%",
                 maxWidth: "360px",
@@ -608,10 +614,10 @@ function BookingPage({ setView, tenant, house }) {
                   fontWeight: "900",
                 }}
               >
-                ✓
+                <Icon name="check" />
               </div>
 
-              <h2 style={{ margin: "0 0 6px", color: "#102f70", fontSize: "24px" }}>
+              <h2 id="hj-dialog-booking-result" style={{ margin: "0 0 6px", color: "#102f70", fontSize: "24px" }}>
                 Tvättid bokad!
               </h2>
               <p style={{ margin: "0 0 20px", color: "#64748b", fontSize: "14px" }}>
@@ -629,13 +635,13 @@ function BookingPage({ setView, tenant, house }) {
                 }}
               >
                 <div style={{ fontWeight: "800", color: "#102f70", marginBottom: "7px" }}>
-                  📅 {getFriendlyBookingDate(bookingConfirmation.date)}
+                  {getFriendlyBookingDate(bookingConfirmation.date)}
                 </div>
                 <div style={{ color: "#334155", marginBottom: "7px", fontWeight: "700" }}>
-                  🕒 {bookingConfirmation.startTime.slice(0, 5)}–{bookingConfirmation.endTime.slice(0, 5)}
+                  {bookingConfirmation.startTime.slice(0, 5)}–{bookingConfirmation.endTime.slice(0, 5)}
                 </div>
                 <div style={{ color: "#64748b", fontSize: "14px" }}>
-                  📍 {house?.address}{house?.city ? `, ${house.city}` : ""}
+                  {house?.address}{house?.city ? `, ${house.city}` : ""}
                 </div>
               </div>
 
@@ -659,16 +665,16 @@ function BookingPage({ setView, tenant, house }) {
             </div>
           </div>
         )}
-        <h2 style={pageTitle}>Välj tvättpass</h2>
+        <div className="hj-page-intro">
+          <span className="hj-kicker">Tvättstugan</span>
+          <h2 style={pageTitle}>Välj tvättpass</h2>
+          <p>{house?.address}</p>
+        </div>
 
-        <input
-          style={inputStyle}
-          type="date"
-          value={selectedDate}
-          onChange={(e) => setSelectedDate(e.target.value)}
-        />
-
-        <p style={pageText}>{house?.address}</p>
+        <label className="hj-field">
+          <span className="hj-field-label">Gå till datum</span>
+          <input style={inputStyle} type="date" value={selectedDate} onChange={(e) => setSelectedDate(e.target.value)} />
+        </label>
 
         {house?.notice && (
           <div
@@ -680,23 +686,15 @@ function BookingPage({ setView, tenant, house }) {
               whiteSpace: "pre-line",
             }}
           >
-            <strong>📌 Meddelande från hyresvärden</strong>
+            <strong>Meddelande från hyresvärden</strong>
             <br />
             {house.notice}
           </div>
         )}
 
-        <p style={pageText}>Datum: {selectedDate}</p>
-
-        <div
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            marginBottom: "8px",
-          }}
-        >
-          <button style={backButton} onClick={() => changeMonth(-1)}>
+        <section className="hj-calendar" aria-label="Bokningskalender">
+        <div className="hj-calendar-controls">
+          <button aria-label="Föregående månad" style={backButton} onClick={() => changeMonth(-1)}>
             ←
           </button>
 
@@ -707,7 +705,7 @@ function BookingPage({ setView, tenant, house }) {
             })}
           </h3>
 
-          <button style={backButton} onClick={() => changeMonth(1)}>
+          <button aria-label="Nästa månad" style={backButton} onClick={() => changeMonth(1)}>
             →
           </button>
         </div>
@@ -747,55 +745,35 @@ const myBooking = bookingsForDay.some(
 
 
             const isSelected = date === selectedDate;
-
+            const state = myBooking ? "mine" : bookingCount >= washSlots.length ? "full" : bookingCount > 0 ? "partial" : "free";
+            const stateLabel = { mine: "Min bokning", full: "Fullbokad", partial: "Delvis bokad", free: "Ledig" }[state];
+            const dateLabel = new Date(date + "T12:00:00").toLocaleDateString("sv-SE", { weekday: "long", day: "numeric", month: "long" });
             return (
-              <button
-                key={date}
-                style={{
-  ...calendarDay,
-  background:
-    isSelected
-      ? "#1f6feb"
-      : myBooking
-      ? "#93c5fd"
-      : bookingsForDay.length >= washSlots.length
-      ? "#fca5a5"
-      : bookingsForDay.length > 0
-      ? "#fde68a"
-      : "#bbf7d0",
-
-  color: isSelected ? "white" : "#111827",
-
-  border:
-    date === today
-      ? "2px solid #111827"
-      : "none",
-}}
-                onClick={() => setSelectedDate(date)}
-              >
-                <div>
-  <div>{day}</div>
-
-  <div style={{ fontSize: "10px", marginTop: "3px" }}>
-    {myBooking ? "👤" : bookingCount > 0 ? bookingCount : ""}
-  </div>
-</div>
+              <button key={date} style={calendarDay} className="hj-calendar-day" data-state={state}
+                aria-label={dateLabel + (loadingDate === selectedDate && !bookingFeedback ? ", " + stateLabel : "")}
+                aria-pressed={isSelected} aria-current={date === today ? "date" : undefined}
+                onClick={() => setSelectedDate(date)}>
+                <span>{day}</span>
+                <span className="hj-cal-mark" aria-hidden="true">{myBooking ? "✓" : bookingCount > 0 ? bookingCount : "·"}</span>
               </button>
             );
           })}
         </div>
 
-  <div style={{ fontSize: "13px", color: "#555", marginBottom: "12px" }}>
-  <span style={{ color: "#22c55e" }}>■</span> Ledig &nbsp;
-  <span style={{ color: "#f59e0b" }}>■</span> Delvis bokad &nbsp;
-  <span style={{ color: "#ef4444" }}>■</span> Fullbokad &nbsp;
-  <span style={{ color: "#93c5fd" }}>■</span> Min bokning &nbsp;
-  <span style={{ color: "#1f6feb" }}>■</span> Vald dag &nbsp;
-  ⚪ Idag
-</div>
+        <div className="hj-calendar-legend" aria-label="Förklaring av kalendern">
+          <span className="hj-chip" data-state="free">· Ledig</span>
+          <span className="hj-chip" data-state="partial">Delvis bokad</span>
+          <span className="hj-chip" data-state="full">Fullbokad</span>
+          <span className="hj-chip" data-state="mine">✓ Min bokning</span>
+          <span className="hj-chip" data-state="selected">Vald dag</span>
+          <span className="hj-chip">◉ Idag</span>
+        </div>
+        </section>
+        {loadingDate !== selectedDate && <p className="hj-status" role="status">Hämtar tvättider…</p>}
+        {bookingFeedback && <p className="hj-feedback" role="alert">{bookingFeedback}</p>}
 
 <h3>
-  📅 {new Date(selectedDate).toLocaleDateString("sv-SE", {
+  {new Date(selectedDate).toLocaleDateString("sv-SE", {
     day: "numeric",
     month: "long",
     year: "numeric",
@@ -807,45 +785,28 @@ const myBooking = bookingsForDay.some(
             b.start_time.startsWith(slot.start)
           );
 
+          const state = !booked ? "free" : booked.tenant_id === tenant.id ? "mine" : "full";
           return (
-            <Fragment key={slot.start}>
-            <button
-              style={{
-                ...primaryButton,
-                background: booked ? "#9ca3af" : "#4f75d8",
-              }}
-              onClick={() => bookSlot(slot.start, slot.end)}
-            >
-              <div>
-  <div>{slot.start}-{slot.end}</div>
-
-  <div style={{ fontSize: "12px", marginTop: "4px" }}>
-    {booked ? `Bokad av ${booked.name}` : "Ledig"}
-  </div>
-</div>
-            </button>
-            <button disabled={Boolean(booked)} style={{ ...primaryButton, background: booked ? "#e2e8f0" : "#eff6ff", color: booked ? "#94a3b8" : "#1f6feb", border: "1px solid #bfdbfe", boxShadow: "none", marginTop: "-7px" }} onClick={() => { setRecurringFrequency(1); setRecurringCount(4); setRecurringSlot(slot); }}>🔁 Återkommande tid</button>
-            </Fragment>
+            <div className="hj-slot" key={slot.start}>
+              <button className="hj-slot-main" data-state={state} onClick={() => bookSlot(slot.start, slot.end)}>
+                <span className="hj-slot-time">{slot.start}–{slot.end}</span>
+                <span>{state === "mine" ? "Min bokning" : booked ? "Upptagen" : "Ledig"}</span>
+              </button>
+              <button className="hj-secondary hj-slot-repeat" disabled={Boolean(booked)} style={backButton} onClick={() => { setDialogFeedback(""); setRecurringFrequency(1); setRecurringCount(4); setRecurringSlot(slot); }}>Återkommande tid</button>
+            </div>
           );
         })}
 
         <h3>Dagens bokningar</h3>
 
         {bookings.map((booking) => (
-          <div key={booking.id}>
-            {booking.start_time.slice(0, 5)} - {booking.end_time.slice(0, 5)} ({booking.name})
+          <div className="hj-daily-row" key={booking.id}>
+            <span><span className="hj-time">{booking.start_time.slice(0, 5)}–{booking.end_time.slice(0, 5)}</span><br />{booking.name}</span>
 
             {booking.tenant_id === tenant.id && (
               <button
-                onClick={() => setCancelTarget(booking)}
-                style={{
-                  marginLeft: "10px",
-                  border: "none",
-                  background: "transparent",
-                  color: "#dc2626",
-                  cursor: "pointer",
-                  fontWeight: "600",
-                }}
+                onClick={() => { setDialogFeedback(""); setCancelTarget(booking); }}
+                className="hj-warning-button"
               >
                 Avboka
               </button>
@@ -857,11 +818,11 @@ const myBooking = bookingsForDay.some(
   style={primaryButton}
  onClick={() => setView("manual")}
 >
-  ❓ Hjälp / Instruktioner
+  Hjälp och instruktioner
 </button>
 
 
-        <button style={backButton} onClick={() => setView("tenantHome")}>
+        <button className="hj-secondary" style={backButton} onClick={() => setView("tenantHome")}>
           ← Tillbaka
         </button>
       </div>
@@ -875,7 +836,7 @@ function LandlordLogin({ setView, setLandlordHouses }) {
 
   return (
     <div style={pageContainer}>
-      <div style={card}>
+      <div className="hj-card" style={card}>
         <h2 style={pageTitle}>Hyresvärd</h2>
         <p style={pageText}>Logga in och hantera dina fastigheter.</p>
 
@@ -950,7 +911,7 @@ function LandlordHome({ setView, houses, setSelectedLandlordHouse }) {
 function ManualPage({ setView }) {
   return (
     <div style={pageContainer}>
-      <div style={card}>
+      <div className="hj-card" style={card}>
         <h2 style={pageTitle}>Hjälp / Instruktioner</h2>
 
         <img
@@ -1243,7 +1204,7 @@ function changeMonth(monthChange) {
         </div>
 
         <div style={sectionStyle}>
-          <h3 style={sectionTitle}>🔐 Byt hyresvärds-PIN</h3>
+          <h3 style={sectionTitle}>Byt hyresvärds-PIN</h3>
           <p style={{ ...pageText, textAlign: "left" }}>Byt koden om den kan ha blivit känd. Ändringen gäller företagets samtliga fastigheter.</p>
           <input style={inputStyle} type="password" inputMode="numeric" placeholder="Ny PIN (4–8 siffror)" value={newLandlordPin} onChange={(e) => setNewLandlordPin(e.target.value)} />
           <button style={primaryButton} onClick={changeLandlordPin}>Byt PIN</button>
@@ -1258,7 +1219,7 @@ function changeMonth(monthChange) {
 function AdminPage({ setView }) {
   return (
     <div style={pageContainer}>
-      <div style={card}>
+      <div className="hj-card" style={card}>
         <h2 style={pageTitle}>Admin</h2>
         <p style={pageText}>Systemadmin för HJALMAR.</p>
 
@@ -1272,196 +1233,30 @@ function AdminPage({ setView }) {
   );
 }
 
-const hero = {
-  position: "relative",
-  width: "100%",
-  height: "100vh",
-  backgroundImage: "url('/hero.jpg')",
-  backgroundSize: "auto 100%",
-  backgroundRepeat: "no-repeat",
-  backgroundColor: "#eef2f7",
-  backgroundPosition: "center",
-  display: "flex",
-  justifyContent: "center",
-  alignItems: "center",
-  fontFamily: "system-ui, sans-serif",
-  overflow: "hidden",
-};
-
-const softShade = {
-  position: "absolute",
-  inset: 0,
-  background:
-    "linear-gradient(to bottom, rgba(255,255,255,0.15), rgba(255,255,255,0.35))",
-};
-
-const heroContent = {
-  position: "relative",
-  zIndex: 2,
-  width: "310px",
-  display: "flex",
-  flexDirection: "column",
-  gap: "18px",
-  alignItems: "center",
-};
-
-const brandBox = {
-  textAlign: "center",
-  padding: "18px 16px",
-  borderRadius: "24px",
-  background: "rgba(255,255,255,0.55)",
-  backdropFilter: "blur(8px)",
-  boxShadow: "0 12px 30px rgba(0,0,0,0.12)",
-  width: "100%",
-};
-
-const logoIcon = {
-  fontSize: "34px",
-  marginBottom: "6px",
-};
-
-const logoText = {
-  fontSize: "34px",
-  fontWeight: "900",
-  letterSpacing: "1px",
-  color: "#102f70",
-};
-
-const tagline = {
-  margin: "8px 0 0",
-  fontSize: "17px",
-  color: "#173b80",
-};
-
-const heroButton = {
-  width: "100%",
-  padding: "18px 20px",
-  borderRadius: "18px",
-  border: "1px solid rgba(255,255,255,0.35)",
-  background: "linear-gradient(135deg, #1f6feb, #1249b8)",
-  color: "white",
-  fontSize: "20px",
-  fontWeight: "800",
-  boxShadow: "0 18px 38px rgba(20,70,160,0.45)",
-  cursor: "pointer",
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "space-between",
-};
-
-const buttonIcon = {
-  fontSize: "24px",
-};
-
-const buttonArrow = {
-  fontSize: "34px",
-  lineHeight: "20px",
-};
-
-const adminButton = {
-  width: "86%",
-  padding: "15px 20px",
-  borderRadius: "18px",
-  border: "1px solid rgba(255,255,255,0.7)",
-  background: "rgba(255,255,255,0.82)",
-  color: "#4b5563",
-  fontSize: "18px",
-  fontWeight: "700",
-  boxShadow: "0 10px 25px rgba(0,0,0,0.16)",
-  cursor: "pointer",
-  display: "flex",
-  justifyContent: "center",
-  gap: "10px",
-};
-
 const calendarHeader = {
-  display: "grid",
-  gridTemplateColumns: "repeat(7, 1fr)",
-  gap: "6px",
-  marginBottom: "6px",
-  textAlign: "center",
-  fontSize: "13px",
-  fontWeight: "700",
-  color: "#555",
+  display: "grid", gridTemplateColumns: "repeat(7, minmax(0, 1fr))", gap: "4px",
+  marginBottom: "4px", textAlign: "center", fontSize: "13px", fontWeight: 740, color: "var(--muted)",
 };
-
 const pageContainer = {
-  minHeight: "100vh",
-  display: "flex",
-  justifyContent: "center",
-  alignItems: "center",
-  background: "#f2f4f7",
-  fontFamily: "system-ui, sans-serif",
-  padding: "20px",
+  minHeight: "calc(100svh - 66px)", display: "flex", justifyContent: "center", alignItems: "flex-start",
+  padding: "clamp(12px, 4vw, 32px) 12px max(28px, env(safe-area-inset-bottom))",
 };
-
 const card = {
-  width: "100%",
-  maxWidth: "360px",
-  background: "white",
-  borderRadius: "24px",
-  padding: "24px",
-  boxShadow: "0 12px 35px rgba(0,0,0,0.12)",
-  display: "flex",
-  flexDirection: "column",
-  gap: "14px",
+  width: "100%", maxWidth: "620px", background: "var(--surface)", border: "1px solid var(--soft-line)",
+  borderRadius: "clamp(17px, 4vw, 24px)", padding: "clamp(12px, 4vw, 28px)", boxShadow: "var(--shadow)",
+  display: "flex", flexDirection: "column", gap: "13px",
 };
-
-const pageTitle = {
-  margin: 0,
-  color: "#1f3a8a",
-  textAlign: "center",
-};
-
-const pageText = {
-  margin: 0,
-  marginBottom: "8px",
-  color: "#555",
-  textAlign: "center",
-  fontSize: "15px",
-};
-
-const calendarGrid = {
-  display: "grid",
-  gridTemplateColumns: "repeat(7, 1fr)",
-  gap: "6px",
-  marginBottom: "15px",
-};
-
-const calendarDay = {
-  padding: "10px 0",
-  borderRadius: "10px",
-  border: "none",
-  fontWeight: "700",
-  cursor: "pointer",
-};
-
-const inputStyle = {
-  width: "100%",
-  padding: "14px",
-  borderRadius: "14px",
-  border: "1px solid #d1d5db",
-  fontSize: "16px",
-};
-
+const pageTitle = { margin: 0, color: "var(--ink)", fontSize: "clamp(1.55rem, 5vw, 2.15rem)", fontWeight: 820 };
+const pageText = { margin: 0, marginBottom: "4px", color: "var(--muted)", fontSize: "1rem" };
+const calendarGrid = { display: "grid", gridTemplateColumns: "repeat(7, minmax(0, 1fr))", gap: "4px", marginBottom: "10px" };
+const calendarDay = { padding: "4px 1px", borderRadius: "8px", fontSize: ".9rem", fontWeight: 750, cursor: "pointer" };
+const inputStyle = { width: "100%", minHeight: "49px", padding: "11px 12px", borderRadius: "11px", border: "1px solid #879eb4", fontSize: "16px" };
 const primaryButton = {
-  width: "100%",
-  padding: "15px",
-  borderRadius: "14px",
-  border: "none",
-  background: "#4f75d8",
-  color: "white",
-  fontSize: "16px",
-  fontWeight: "600",
-  cursor: "pointer",
-  marginTop: "4px",
+  width: "100%", minHeight: "51px", padding: "12px 14px", borderRadius: "12px", border: "1px solid transparent",
+  background: "var(--brand)", color: "white", fontSize: "1rem", fontWeight: 740, cursor: "pointer", marginTop: "3px",
 };
-
 const backButton = {
-  background: "transparent",
-  border: "none",
-  color: "#555",
-  fontSize: "14px",
-  cursor: "pointer",
-  marginTop: "4px",
+  display: "inline-flex", alignItems: "center", justifyContent: "center", gap: "8px", padding: "8px 12px",
+  borderRadius: "11px", background: "var(--tint)", border: "1px solid var(--line)", color: "var(--brand-dark)",
+  fontSize: ".9rem", fontWeight: 700, cursor: "pointer", marginTop: "3px",
 };
