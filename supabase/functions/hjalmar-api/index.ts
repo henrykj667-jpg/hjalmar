@@ -64,8 +64,12 @@ async function context(s:any){
     if(!tenant)fail("Kontot är inte aktivt",401);
     const house=check(await supabase.from("houses").select("*").eq("id",tenant.house_id).maybeSingle());
     if(!house)fail("Fastigheten finns inte",401);
+    const org=check(await supabase.from("organizations").select("id,active").eq("id",house.organization_id).eq("active",true).maybeSingle());
+    if(!org)fail("Kundens tjänst är pausad",403);
     return {tenant,house,houses:[]};
   }
+  const org=check(await supabase.from("organizations").select("id,active").eq("id",s.organization_id).eq("active",true).maybeSingle());
+  if(!org)fail("Kundens tjänst är pausad",403);
   const houses=check(await supabase.from("houses").select("*").eq("organization_id",s.organization_id).order("address"));
   return {houses:houses||[],tenant:null,house:null};
 }
@@ -90,9 +94,18 @@ async function admin(req:Request){
 async function adminAction(req:Request,body:any,action:string){
   const uid=await admin(req);
   if(action==="adminList"){
-    const organizations=check(await supabase.from("organizations").select("id,name,login_name,created_at").order("name"));
+    const organizations=check(await supabase.from("organizations").select("id,name,login_name,created_at,active").order("name"));
     const houses=check(await supabase.from("houses").select("id,organization_id,city,address").order("address"));
     return response(req,{organizations,houses});
+  }
+  if(action==="adminSetCustomerActive"){
+    if(typeof body.active!=="boolean")fail("Ogiltig kundstatus");
+    if(!check(await supabase.rpc("server_admin_set_customer_active",{p_admin:uid,p_org_id:uuid(body.organizationId),p_active:body.active})))fail("Kunden finns inte",404);
+    return response(req,{ok:true});
+  }
+  if(action==="adminResetCustomerPin"){
+    if(!check(await supabase.rpc("server_admin_reset_customer_pin",{p_admin:uid,p_org_id:uuid(body.organizationId),p_hash:await hashPin(clean(body.pin),8)})))fail("Kunden finns inte",404);
+    return response(req,{ok:true});
   }
   if(action==="adminAddHouse"){
     const org=body.organizationId?uuid(body.organizationId):null;
@@ -126,7 +139,7 @@ Deno.serve(async(req:Request)=>{
     if(a==="loginLandlord"){
       const login=field(b.companyName,150,"Företagsnamn"),pin=clean(b.pin);
       await reserve(req,"landlord",login);
-      const org=check(await supabase.from("organizations").select("*").eq("login_key",login.toLowerCase()).maybeSingle());
+      const org=check(await supabase.from("organizations").select("*").eq("login_key",login.toLowerCase()).eq("active",true).maybeSingle());
       if(!org||!await verifyPin(pin,org.landlord_pin_hash))fail("Fel företagsnamn eller PIN",401);
       const houses=check(await supabase.from("houses").select("*").eq("organization_id",org.id).order("address"));
       return response(req,{token:await issue("landlord",org.id,org.landlord_pin_hash),houses:houses.map(publicHouse)});

@@ -69,3 +69,11 @@ If the new Edge Function must be temporarily rolled back, restore its prior
 source only while new customer onboarding and PIN changes are paused; legacy
 code does not enforce the new organization boundary. Keep the additive schema
 rather than removing customer data. Recover forward promptly.
+
+### Customer lifecycle
+
+The authorized owner can pause or reactivate an organization without deleting
+any bookings. Pausing revokes its active resident and landlord sessions and
+blocks new logins; already-authorized in-flight requests may finish. An owner
+can set a new eight-digit landlord PIN, which invalidates all existing
+landlord sessions for that customer. Share the temporary PIN securely.

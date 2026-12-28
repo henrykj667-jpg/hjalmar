@@ -13,7 +13,7 @@ function query(table){
     select(){return q},eq(k,v){filters.push([k,v]);return q},is(){return q},gt(){return q},gte(){return q},lte(){return q},in(k,v){filters.push([k,v]);return q},order(){return q},limit(){return q},
     maybeSingle(){single=true;return q},single(){single=true;return q},
     update(){mutation=true;kind="update";return q},delete(){mutation=true;kind="delete";return q},insert(){mutation=true;kind="insert";return q},
-    then(resolve){calls.push({table,filters,kind});let rows=table==="houses"?houses:table==="tenants"?tenants:table==="bookings"?bookings:table==="app_sessions"?[{...sessionValue,role}]:table==="hjalmar_admins"?(adminAllowed?[{user_id:ID.u1}]:[]):table==="organizations"?[{id:ID.org,name:"A",login_name:"A",login_key:"a",landlord_pin_hash:"hash"}]:[];
+    then(resolve){calls.push({table,filters,kind});let rows=table==="houses"?houses:table==="tenants"?tenants:table==="bookings"?bookings:table==="app_sessions"?[{...sessionValue,role}]:table==="hjalmar_admins"?(adminAllowed?[{user_id:ID.u1}]:[]):table==="organizations"?[{id:ID.org,name:"A",login_name:"A",login_key:"a",landlord_pin_hash:"hash",active:true},{id:ID.other,name:"B",login_name:"B",login_key:"b",landlord_pin_hash:"hash",active:true}]:[];
       rows=rows.filter(row=>filters.every(([k,v])=>k==="token_hash"||Array.isArray(v)?(k==="token_hash"||v.includes(row[k])):row[k]===v));
       resolve({data:mutation?(kind==="delete"?rows:null):single?rows[0]??null:rows,error:null});}
   };return q;
@@ -50,3 +50,7 @@ test("client cannot select admin identity on onboarding",async()=>{adminAllowed=
 test("unverified email cannot claim owner invite",async()=>{adminAllowed=false;verifiedEmail=false;inviteAllowed=true;assert.equal((await request("adminList",{},{"authorization":"Bearer test"})).status,403);assert.equal(calls.some(c=>c.rpc==="server_claim_owner_invite"),false);});
 test("verified email without invite cannot claim admin",async()=>{adminAllowed=false;verifiedEmail=true;inviteAllowed=false;assert.equal((await request("adminList",{},{"authorization":"Bearer test"})).status,403);});
 test("verified invited Auth identity claims role, not submitted email",async()=>{adminAllowed=false;verifiedEmail=true;inviteAllowed=true;assert.equal((await request("adminList",{email:"wrong@example.invalid"},{"authorization":"Bearer test"})).status,200);assert.deepEqual(calls.find(c=>c.rpc==="server_claim_owner_invite").params,{p_user:ID.u1,p_verified_email:"fixture@example.invalid"});});
+
+test("owner customer pause uses verified admin UUID and validated boolean",async()=>{adminAllowed=true;let r=await request("adminSetCustomerActive",{organizationId:ID.org,active:false,p_admin:ID.u2},{"authorization":"Bearer test"});assert.equal(r.status,200);assert.deepEqual(calls.find(c=>c.rpc==="server_admin_set_customer_active").params,{p_admin:ID.u1,p_org_id:ID.org,p_active:false});});
+test("landlord cannot pause customer",async()=>{role="landlord";assert.equal((await request("adminSetCustomerActive",{organizationId:ID.org,active:false})).status,401);});
+test("invalid status cannot change customer",async()=>{adminAllowed=true;assert.equal((await request("adminSetCustomerActive",{organizationId:ID.org,active:"false"},{"authorization":"Bearer test"})).status,400);});

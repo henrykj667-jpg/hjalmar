@@ -18,6 +18,8 @@ export default function AdminPage({ setView }) {
   const [accessToken,setAccessToken]=useState("");
   const [data,setData]=useState({ organizations:[],houses:[] });
   const [form,setForm]=useState(blank);
+  const [resetId,setResetId]=useState("");
+  const [resetPin,setResetPin]=useState("");
   const [busy,setBusy]=useState(false);
   const [message,setMessage]=useState("");
   const [error,setError]=useState("");
@@ -56,6 +58,18 @@ export default function AdminPage({ setView }) {
       try{setData(await adminApi("adminList",accessToken));}catch{setMessage("Fastigheten är skapad. Listan kunde inte uppdateras – logga in igen.");}
     }catch(e){setError(e.message);}finally{setBusy(false);}
   }
+  async function lifecycle(action,org,payload){
+    if(busy)return;
+    const prompt=action==="adminSetCustomerActive"?(payload.active?"Återaktivera kunden?":"Pausa tjänsten? Kundens användare loggas ut. Inga bokningar raderas."):"Återställ kundens hyresvärds-PIN? Alla dess hyresvärdssessioner loggas ut.";
+    if(!window.confirm(prompt))return;
+    setBusy(true);setError("");setMessage("");
+    try{
+      await adminApi(action,accessToken,{organizationId:org.id,...payload});
+      setMessage(action==="adminSetCustomerActive"?(payload.active?"Kunden är återaktiverad.":"Kundens tjänst är pausad."):"PIN-koden är uppdaterad. Dela den säkert med rätt kund.");
+      setResetId("");setResetPin("");
+      try{setData(await adminApi("adminList",accessToken));}catch{setMessage("Ändringen är sparad. Logga in igen för att hämta listan.");}
+    }catch(e){setError(e.message);}finally{setBusy(false);}
+  }
   function field(key,label,props={}){
     return <label style={fieldStyle}>{label}<input style={inputStyle} value={form[key]} onChange={e=>change(key,e.target.value)} required disabled={busy} {...props}/></label>;
   }
@@ -82,14 +96,22 @@ export default function AdminPage({ setView }) {
         <div style={{display:"grid",gap:10}}>
           <h2 style={{marginBottom:0,fontSize:19}}>Registrerade kunder</h2>
           {data.organizations.map(o=><div key={o.id} style={{border:"1px solid var(--line)",borderRadius:11,padding:12}}>
-            <strong>{o.name}</strong><div style={{color:"var(--muted)",fontSize:13}}>Inloggning: {o.login_name}</div>
-            <ul style={{paddingLeft:20,marginBottom:0}}>{data.houses.filter(h=>h.organization_id===o.id).map(h=><li key={h.id}>{h.address}, {h.city}</li>)}</ul>
+            <div style={{display:"flex",justifyContent:"space-between",gap:10}}><strong>{o.name}</strong><span style={{fontSize:13,color:o.active?"#166534":"#92400e"}}>{o.active?"Aktiv":"Pausad"}</span></div><div style={{color:"var(--muted)",fontSize:13}}>Inloggning: {o.login_name}</div>
+            <ul style={{paddingLeft:20}}>{data.houses.filter(h=>h.organization_id===o.id).map(h=><li key={h.id}>{h.address}, {h.city}</li>)}</ul>
+            <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+              <button type="button" style={secondary} disabled={busy} onClick={()=>lifecycle("adminSetCustomerActive",o,{active:!o.active})}>{o.active?"Pausa kund":"Återaktivera"}</button>
+              <button type="button" style={secondary} disabled={busy} onClick={()=>{setResetId(resetId===o.id?"":o.id);setResetPin("");}}>Återställ PIN</button>
+            </div>
+            {resetId===o.id&&<form style={{display:"grid",gap:8,marginTop:10}} onSubmit={e=>{e.preventDefault();lifecycle("adminResetCustomerPin",o,{pin:resetPin});}}>
+              <label style={fieldStyle}>Ny hyresvärds-PIN (8 siffror)<input style={inputStyle} type="password" inputMode="numeric" pattern="[0-9]{8}" maxLength={8} required value={resetPin} onChange={e=>setResetPin(e.target.value)} autoComplete="new-password"/></label>
+              <button style={primary} disabled={busy}>Spara ny PIN</button>
+            </form>}
           </div>)}
         </div>
         <form onSubmit={create} style={{display:"grid",gap:12,borderTop:"1px solid var(--line)",paddingTop:12}}>
           <h2 style={{marginBottom:0,fontSize:19}}>Lägg till fastighet</h2>
           <label style={fieldStyle}>Kund<select style={inputStyle} value={form.organizationId} onChange={e=>change("organizationId",e.target.value)} disabled={busy}>
-            <option value="">Ny kund</option>{data.organizations.map(o=><option key={o.id} value={o.id}>{o.name}</option>)}
+            <option value="">Ny kund</option>{data.organizations.filter(o=>o.active).map(o=><option key={o.id} value={o.id}>{o.name}</option>)}
           </select></label>
           {!form.organizationId&&<>
             {field("name","Kundnamn",{maxLength:150})}
