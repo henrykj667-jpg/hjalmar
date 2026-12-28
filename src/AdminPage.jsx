@@ -2,6 +2,15 @@ import { useState } from "react";
 import { createClient } from "@supabase/supabase-js";
 import { adminApi, publishableKey } from "./api";
 
+// Production fallback stays on the existing Vercel origin until an explicit build configuration is set.
+const ownerRedirect = (() => {
+  const value = import.meta.env.VITE_HJALMAR_ORIGIN || "https://hjalmar.vercel.app";
+  const parsed = new URL(value);
+  if (parsed.protocol !== "https:" || parsed.origin !== value || parsed.hostname.includes("*") || parsed.port) {
+    throw new Error("Ogiltig HJALMAR-domän i byggkonfigurationen");
+  }
+  return parsed.origin + "/";
+})();
 const auth = createClient("https://uzufirmyjsizifnpbewe.supabase.co", publishableKey, {
   auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
 });
@@ -32,7 +41,7 @@ export default function AdminPage({ setView }) {
     try{
       if(activation){
         if(password.length<12)throw new Error("Välj ett lösenord med minst 12 tecken.");
-        const result=await auth.auth.signUp({email:email.trim(),password,options:{emailRedirectTo:"https://hjalmar.vercel.app/"}});
+        const result=await auth.auth.signUp({email:email.trim(),password,options:{emailRedirectTo:ownerRedirect}});
         if(result.error)throw new Error("Aktivering misslyckades: "+result.error.message);
         setActivation(false);
         setMessage("Kontrollera din inkorg och bekräfta e-postadressen. Logga sedan in här. Endast den förgodkända ägaren får administratörsbehörighet.");
