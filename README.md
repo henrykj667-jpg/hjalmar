@@ -20,6 +20,9 @@ by Supabase Auth and a server-side administrator allowlist.
 - `npm ci`, `npm test` (Node 24), `npm run build`. SQL test:
   `tests/isolation.sql` uses disposable fixture rows inside a rolled-back
   subtransaction; don't substitute actual residents or credentials.
+  Also run `tests/owner_lifecycle.sql` and `tests/property_self_service.sql`
+  using the authorized existing owner as identity evidence; all synthetic rows
+  are rolled back.
 - No new third-party dependencies, paid services or API subscriptions.
 
 ## Owner access and onboarding
@@ -37,11 +40,25 @@ the specific verified recipient email in `public.hjalmar_owner_invites` through
 the database administration channel (short expiry; no plaintext passwords).
 Only authorize the intended owner. Do not put an owner's email in source code.
 The allowlist and invitation table are inaccessible to browser roles.
-The owner logs into **Admin**, adds a customer with a unique login name and first
-property, then shares the login and temporary PIN securely. A landlord can
-create residents, change PINs, configure passes and rules and manage bookings.
-Additional properties inherit the organization credential; a PIN change applies
-to all of that customer's properties. Do not use shared PINs for system owners.
+The owner logs into **Admin**, creates a customer with a unique login name,
+an eight-digit temporary PIN and a property entitlement (1–1000; default 1),
+then shares the login and PIN securely. No first property is required. Customer
+contact and billing metadata are optional, private to the system owner, and
+editable without changing credentials or any property address. No billing is
+triggered by setting the entitlement.
+
+A landlord signs in under **Hyresvärd**, opens **Mina fastigheter**, and can
+register a property within their assigned entitlement using city, street and a
+Swedish five-digit postcode. The landlord must confirm authority to manage the
+property. This is a confirmation, not independent ownership verification.
+The owner can also manually add a property within the same entitlement. An
+atomic database trigger serializes quota checks on the customer row; only the
+owner may change the limit, and it cannot be lowered below existing property
+count. Existing addresses cannot be reassigned to another organization.
+A landlord can create residents, change PINs, configure passes and rules and
+manage bookings. Additional properties inherit the organization credential; a
+PIN change applies to all of that customer's properties. Do not use shared PINs
+for system owners.
 
 ## Supported scope and operational safeguards
 

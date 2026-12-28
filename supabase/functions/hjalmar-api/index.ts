@@ -21,7 +21,30 @@ function time(v:unknown){const s=clean(v);if(!/^(?:[01]\d|2[0-3]):[0-5]\d(?::00)
 function date(v:unknown){const s=clean(v);if(!/^\d{4}-\d{2}-\d{2}$/.test(s))fail("Ogiltigt datum");const d=new Date(s+"T00:00:00Z");if(Number.isNaN(+d)||d.toISOString().slice(0,10)!==s)fail("Ogiltigt datum");return s;}
 function integer(v:unknown,min:number,max:number){if(typeof v!=="number"||!Number.isInteger(v)||v<min||v>max)fail("Ogiltig bokningsregel");return v;}
 function check<T>(r:{data:T,error:any}):T {if(r.error)throw r.error;return r.data;}
-function publicHouse(h:any){return {id:h.id,company_name:h.company_name,city:h.city,address:h.address,notice:h.notice,max_booking_days:h.max_booking_days,max_slots_per_day:h.max_slots_per_day,wash_slots:h.wash_slots};}
+function publicHouse(h:any){return {id:h.id,company_name:h.company_name,city:h.city,address:h.address,postcode:h.postcode??null,notice:h.notice,max_booking_days:h.max_booking_days,max_slots_per_day:h.max_slots_per_day,wash_slots:h.wash_slots};}
+function propertyLimit(v:unknown){if(typeof v!=="number"||!Number.isInteger(v)||v<1||v>1000)fail("Fastighetsgränsen måste vara 1–1000");return v;}
+function postcode(v:unknown){const s=clean(v).replace(/\s/g,"");if(!/^\d{5}$/.test(s))fail("Ange ett postnummer med fem siffror");return s;}
+function profile(body:any){
+  const values:any={};
+  for(const [key,max] of Object.entries({registration_number:40,contact_name:150,contact_email:254,contact_phone:50,billing_address:180,billing_postcode:16,billing_city:120})){
+    const value=clean(body[key]);if(value.length>max)fail("En kunduppgift är för lång");values[key]=value;
+  }
+  if(values.contact_email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(values.contact_email))fail("Ogiltig kontaktadress");
+  return values;
+}
+function propertyArgs(body:any){return {p_city:field(body.city,120,"Fastighetens ort"),p_address:field(body.address,180,"Fastighetens gatuadress"),p_postcode:postcode(body.postcode)};}
+function propertyResult(r:any){
+  if(r.error?.code==="23505")fail("Adressen är redan registrerad. Kontakta systemägaren.",409);
+  if(r.error?.code==="P0001")fail(r.error.message,r.error.message==="Sessionen har gått ut"?401:409);
+  return check(r);
+}
+async function ownerRows(table:string,columns:string){
+  const rows:any[]=[];
+  for(let offset=0;;offset+=500){
+    const page=check(await supabase.from(table).select(columns).order("id").range(offset,offset+499));
+    rows.push(...page);if(page.length<500)return rows;
+  }
+}
 function publicTenant(t:any){return {id:t.id,house_id:t.house_id,name:t.name};}
 function bookingView(b:any,s:any){
   if(s.role==="landlord"||b.tenant_id===s.tenant_id)return {id:b.id,house_id:b.house_id,tenant_id:b.tenant_id,name:b.name,date:b.date,start_time:b.start_time,end_time:b.end_time};
@@ -68,10 +91,10 @@ async function context(s:any){
     if(!org)fail("Kundens tjänst är pausad",403);
     return {tenant,house,houses:[]};
   }
-  const org=check(await supabase.from("organizations").select("id,active").eq("id",s.organization_id).eq("active",true).maybeSingle());
+  const org=check(await supabase.from("organizations").select("id,active,name,property_limit").eq("id",s.organization_id).eq("active",true).maybeSingle());
   if(!org)fail("Kundens tjänst är pausad",403);
   const houses=check(await supabase.from("houses").select("*").eq("organization_id",s.organization_id).order("address"));
-  return {houses:houses||[],tenant:null,house:null};
+  return {houses:houses||[],tenant:null,house:null,customer:{name:org.name,propertyLimit:org.property_limit}};
 }
 function scopedHouse(s:any,c:any,id:string){
   const house=s.role==="tenant"?(c.house?.id===id?c.house:null):c.houses.find((h:any)=>h.id===id&&h.organization_id===s.organization_id);
@@ -94,8 +117,9 @@ async function admin(req:Request){
 async function adminAction(req:Request,body:any,action:string){
   const uid=await admin(req);
   if(action==="adminList"){
-    const organizations=check(await supabase.from("organizations").select("id,name,login_name,created_at,active").order("name"));
-    const houses=check(await supabase.from("houses").select("id,organization_id,city,address").order("address"));
+    const organizations=await ownerRows("organizations","id,name,login_name,created_at,active,property_limit,registration_number,contact_name,contact_email,contact_phone,billing_address,billing_postcode,billing_city");
+    const houses=await ownerRows("houses","id,organization_id,city,address,postcode");
+    organizations.sort((a,b)=>a.name.localeCompare(b.name,"sv"));houses.sort((a,b)=>a.address.localeCompare(b.address,"sv"));
     return response(req,{organizations,houses});
   }
   if(action==="adminSetCustomerActive"){
@@ -107,12 +131,23 @@ async function adminAction(req:Request,body:any,action:string){
     if(!check(await supabase.rpc("server_admin_reset_customer_pin",{p_admin:uid,p_org_id:uuid(body.organizationId),p_hash:await hashPin(clean(body.pin),8)})))fail("Kunden finns inte",404);
     return response(req,{ok:true});
   }
+  if(action==="adminSaveCustomer"){
+    const org=body.organizationId?uuid(body.organizationId):null;
+    const r=await supabase.rpc("server_admin_save_customer",{p_admin:uid,p_org_id:org,p_name:field(body.name,150,"Kundnamn"),p_login:org?null:field(body.loginName,150,"Inloggningsnamn"),p_hash:org?null:await hashPin(clean(body.pin),8),p_limit:propertyLimit(body.propertyLimit),p_profile:profile(body)});
+    if(r.error?.code==="23505")fail("Inloggningsnamnet används redan",409);
+    if(r.error?.code==="P0001")fail(r.error.message,409);
+    return response(req,{id:check(r)});
+  }
+  if(action==="adminAddProperty"){
+    const r=await supabase.rpc("server_admin_add_property",{p_admin:uid,p_org_id:uuid(body.organizationId),...propertyArgs(body)});
+    return response(req,{id:propertyResult(r)});
+  }
   if(action==="adminAddHouse"){
     const org=body.organizationId?uuid(body.organizationId):null;
     const hash=org?null:await hashPin(clean(body.pin),8);
     const r=await supabase.rpc("server_admin_add_house",{p_admin:uid,p_org_id:org,p_name:org?null:field(body.name,150,"Kundnamn"),p_login:org?null:field(body.loginName,150,"Inloggningsnamn"),p_hash:hash,p_city:field(body.city,120,"Ort"),p_address:field(body.address,180,"Adress")});
     if(r.error?.code==="23505")fail("Kundens inloggningsnamn eller fastighetens adress finns redan",409);
-    return response(req,{id:check(r)});
+    return response(req,{id:propertyResult(r)});
   }
   fail("Okänd administratörsåtgärd",404);
 }
@@ -142,12 +177,12 @@ Deno.serve(async(req:Request)=>{
       const org=check(await supabase.from("organizations").select("*").eq("login_key",login.toLowerCase()).eq("active",true).maybeSingle());
       if(!org||!await verifyPin(pin,org.landlord_pin_hash))fail("Fel företagsnamn eller PIN",401);
       const houses=check(await supabase.from("houses").select("*").eq("organization_id",org.id).order("address"));
-      return response(req,{token:await issue("landlord",org.id,org.landlord_pin_hash),houses:houses.map(publicHouse)});
+      return response(req,{token:await issue("landlord",org.id,org.landlord_pin_hash),houses:houses.map(publicHouse),customer:{name:org.name,propertyLimit:org.property_limit}});
     }
     const s=await session(req);
     if(a==="logout"){check(await supabase.from("app_sessions").update({revoked_at:new Date().toISOString()}).eq("id",s.id));return response(req,{ok:true});}
     const c=await context(s);
-    if(a==="me")return response(req,s.role==="tenant"?{role:s.role,tenant:publicTenant(c.tenant),house:publicHouse(c.house)}:{role:s.role,houses:c.houses.map(publicHouse)});
+    if(a==="me")return response(req,s.role==="tenant"?{role:s.role,tenant:publicTenant(c.tenant),house:publicHouse(c.house)}:{role:s.role,houses:c.houses.map(publicHouse),customer:c.customer});
     if(a==="listBookings"){
       const house=scopedHouse(s,c,uuid(b.houseId));
       let q=supabase.from("bookings").select("id,house_id,tenant_id,name,date,start_time,end_time").eq("house_id",house.id).order("date").order("start_time");
@@ -173,6 +208,12 @@ Deno.serve(async(req:Request)=>{
       return response(req,{ok:true});
     }
     if(s.role!=="landlord")fail("Obehörig",403);
+    if(a==="landlordAddProperty"){
+      if(b.confirmAuthority!==true)fail("Bekräfta att du har rätt att administrera fastigheten");
+      const r=await supabase.rpc("server_landlord_add_property",{p_org_id:s.organization_id,p_session_id:s.id,...propertyArgs(b)});
+      const id=propertyResult(r);
+      return response(req,{id});
+    }
     const h=scopedHouse(s,c,uuid(b.houseId));
     if(a==="listTenants"){
       const rows=check(await supabase.from("tenants").select("id,house_id,name").eq("house_id",h.id).eq("active",true).order("name"));

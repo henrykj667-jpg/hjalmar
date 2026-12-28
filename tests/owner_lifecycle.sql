@@ -16,6 +16,7 @@ begin
    h:=public.server_admin_add_house(a,null,tag,tag,pin_hash,tag,'First');
    select organization_id into o from public.houses where id=h;
    if o is null then raise exception 'Onboarding failed';end if;
+   perform public.server_admin_save_customer(a,o,tag,null,null,2,'{}'::jsonb);
    h2:=public.server_admin_add_house(a,o,null,null,null,tag,'Second');
    if h2=h or not exists(select 1 from public.houses where id=h2 and organization_id=o) then raise exception 'Additional property failed';end if;
    insert into public.tenants(house_id,name,pin_hash) values(h,'Fixture resident',pin_hash) returning id into u;

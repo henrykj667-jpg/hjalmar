@@ -33,12 +33,13 @@ export default function App() {
  const [loggedInTenant, setLoggedInTenant] = useState(null);
  const [currentHouse, setCurrentHouse] = useState(null);
   const [landlordHouses, setLandlordHouses] = useState([]);
+  const [landlordCustomer, setLandlordCustomer] = useState(null);
 const [selectedLandlordHouse, setSelectedLandlordHouse] = useState(null);
   useEffect(() => {
     if (!getSessionToken()) return;
     api("me").then((data) => {
       if (data.role === "tenant") { setLoggedInTenant(data.tenant); setCurrentHouse(data.house); setView("tenantHome"); }
-      else { setLandlordHouses(data.houses); setView("landlordHome"); }
+      else { setLandlordHouses(data.houses); setLandlordCustomer(data.customer??null); setView("landlordHome"); }
     }).catch(() => { setSessionToken(null); setView("start"); });
   }, []);
   useEffect(() => {
@@ -83,6 +84,7 @@ const [selectedLandlordHouse, setSelectedLandlordHouse] = useState(null);
         <LandlordLogin
           setView={setView}
           setLandlordHouses={setLandlordHouses}
+          setLandlordCustomer={setLandlordCustomer}
         />
       )}
 
@@ -90,6 +92,9 @@ const [selectedLandlordHouse, setSelectedLandlordHouse] = useState(null);
   <LandlordHome
     setView={setView}
     houses={landlordHouses}
+    setHouses={setLandlordHouses}
+    customer={landlordCustomer}
+    setCustomer={setLandlordCustomer}
     setSelectedLandlordHouse={setSelectedLandlordHouse}
   />
 )}
@@ -828,7 +833,7 @@ const myBooking = bookingsForDay.some(
   );
 }
 
-function LandlordLogin({ setView, setLandlordHouses }) {
+function LandlordLogin({ setView, setLandlordHouses, setLandlordCustomer }) {
  const [companyName, setCompanyName] = useState("");
   const [pin, setPin] = useState("");
 
@@ -840,7 +845,7 @@ function LandlordLogin({ setView, setLandlordHouses }) {
 
         <input
           style={inputStyle}
-          placeholder="Företagsnamn"
+          placeholder="Inloggningsnamn"
           value={companyName}
           onChange={(e) => setCompanyName(e.target.value)}
         />
@@ -857,7 +862,7 @@ function LandlordLogin({ setView, setLandlordHouses }) {
         <button
           style={primaryButton}
           onClick={async () => {
-            try { const result = await api("loginLandlord", { companyName, pin }); setSessionToken(result.token); setLandlordHouses(result.houses); setView("landlordHome"); }
+            try { const result = await api("loginLandlord", { companyName, pin }); setSessionToken(result.token); setLandlordHouses(result.houses); setLandlordCustomer(result.customer??null); setView("landlordHome"); }
             catch (error) { alert(error.message); }
           }}
         >
@@ -872,19 +877,39 @@ function LandlordLogin({ setView, setLandlordHouses }) {
   );
 }
 
-function LandlordHome({ setView, houses, setSelectedLandlordHouse }) {
+function LandlordHome({ setView, houses, setHouses, customer, setCustomer, setSelectedLandlordHouse }) {
+  const [adding,setAdding]=useState(false);
+  const [form,setForm]=useState({city:"",address:"",postcode:"",confirmAuthority:false});
+  const [busy,setBusy]=useState(false);
+  const [feedback,setFeedback]=useState("");
+  const [error,setError]=useState("");
+  const canAdd=Number.isInteger(customer?.propertyLimit)&&houses.length<customer.propertyLimit;
+  async function refresh(){
+    const result=await api("me");setHouses(result.houses);setCustomer(result.customer??null);
+  }
+  async function addProperty(e){
+    e.preventDefault();if(busy||!canAdd)return;
+    setBusy(true);setError("");setFeedback("");
+    try{
+      await api("landlordAddProperty",form);
+      setForm({city:"",address:"",postcode:"",confirmAuthority:false});setAdding(false);
+      setFeedback("Fastigheten är skapad. Öppna den för att ställa in tvättpass och lägga till hyresgäster.");
+      try{await refresh();}catch{setFeedback("Fastigheten är skapad. Logga in igen för att uppdatera listan.");setCustomer(null);}
+    }catch(e){setError(e.message);try{await refresh();}catch{/* Keep the original error. */}}
+    finally{setBusy(false);}
+  }
   return (
     <div style={{ ...pageContainer, alignItems: "flex-start" }}>
       <div style={{ ...card, maxWidth: "420px", marginTop: "18px", gap: "18px" }}>
         <div style={{ textAlign: "center" }}>
           <div style={{ width: "58px", height: "58px", margin: "0 auto 10px", borderRadius: "18px", background: "linear-gradient(135deg, #dbeafe, #eff6ff)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "29px" }}>🏢</div>
           <h2 style={{ ...pageTitle, fontSize: "27px" }}>Hyresvärd</h2>
-          <p style={{ ...pageText, marginTop: "6px" }}>Hantera dina fastigheter i HJALMAR</p>
+          <p style={{ ...pageText, marginTop: "6px" }}>{customer?.name??"Hantera dina fastigheter i HJALMAR"}</p>
         </div>
 
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
           <h3 style={{ margin: 0, color: "#102f70" }}>Mina fastigheter</h3>
-          <span style={{ background: "#eff6ff", color: "#1f6feb", padding: "6px 10px", borderRadius: "999px", fontSize: "13px", fontWeight: "800" }}>{houses.length} st</span>
+          <span style={{ background: "#eff6ff", color: "#1f6feb", padding: "6px 10px", borderRadius: "999px", fontSize: "13px", fontWeight: "800" }}>{houses.length}{Number.isInteger(customer?.propertyLimit)?" / "+customer.propertyLimit:""} st</span>
         </div>
 
         {houses.length === 0 ? (
@@ -894,13 +919,25 @@ function LandlordHome({ setView, houses, setSelectedLandlordHouse }) {
             <div style={{ width: "48px", height: "48px", flexShrink: 0, borderRadius: "15px", background: "#e8f1ff", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "24px" }}>🏠</div>
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ color: "#102f70", fontWeight: "900", fontSize: "17px" }}>{house.address}</div>
-              <div style={{ color: "#64748b", fontSize: "14px", marginTop: "3px" }}>{house.city}</div>
+              <div style={{ color: "#64748b", fontSize: "14px", marginTop: "3px" }}>{house.postcode?house.postcode+" ":""}{house.city}</div>
             </div>
             <div style={{ color: "#1f6feb", fontSize: "25px", fontWeight: "800" }}>›</div>
           </button>
         ))}
 
-        <button style={{ ...backButton, marginTop: "4px" }} onClick={() => { api("logout").catch(() => {}); setSessionToken(null); setView("start"); }}>Logga ut</button>
+        {feedback&&<p role="status" className="hj-feedback" style={{color:"#166534"}}>{feedback}</p>}
+        {error&&<p role="alert" className="hj-feedback">{error}</p>}
+        {canAdd?<button style={primaryButton} type="button" disabled={busy} onClick={()=>{setAdding(v=>!v);setError("");}}>{adding?"Avbryt":"+ Lägg till fastighet"}</button>:<p style={{...pageText,margin:0}}>{customer?"Fastighetsgränsen är uppnådd. Kontakta HJALMAR för att utöka abonnemanget.":"Logga in igen för att hämta din fastighetsgräns."}</p>}
+        {adding&&canAdd&&<form onSubmit={addProperty} style={{display:"grid",gap:12,textAlign:"left"}}>
+          {[
+            ["city","Fastighetens ort",{maxLength:120}],
+            ["address","Fastighetens gatuadress",{maxLength:180}],
+            ["postcode","Fastighetens postnummer",{maxLength:6,pattern:"[0-9]{3} ?[0-9]{2}",inputMode:"numeric"}]
+          ].map(([key,label,props])=><label key={key} className="hj-field"><span className="hj-field-label">{label}</span><input style={inputStyle} required disabled={busy} value={form[key]} onChange={e=>setForm(prev=>({...prev,[key]:e.target.value}))} {...props}/></label>)}
+          <label style={{display:"flex",gap:10,alignItems:"flex-start",fontSize:14}}><input type="checkbox" required disabled={busy} checked={form.confirmAuthority} onChange={e=>setForm(prev=>({...prev,confirmAuthority:e.target.checked}))}/> Jag har rätt att administrera tvättstugan för den här fastigheten.</label>
+          <button type="submit" style={primaryButton} disabled={busy}>{busy?"Sparar…":"Skapa fastighet"}</button>
+        </form>}
+        <button style={{ ...backButton, marginTop: "4px" }} disabled={busy} onClick={() => { api("logout").catch(() => {}); setSessionToken(null); setHouses([]);setCustomer(null);setView("start"); }}>Logga ut</button>
       </div>
     </div>
   );

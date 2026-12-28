@@ -5,7 +5,8 @@ import { adminApi, publishableKey } from "./api";
 const auth = createClient("https://uzufirmyjsizifnpbewe.supabase.co", publishableKey, {
   auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
 });
-const blank = { organizationId: "", name: "", loginName: "", pin: "", city: "", address: "" };
+const blank = { organizationId: "", name: "", loginName: "", pin: "", propertyLimit: 1, registration_number: "", contact_name: "", contact_email: "", contact_phone: "", billing_address: "", billing_postcode: "", billing_city: "" };
+const blankProperty = { organizationId: "", city: "", address: "", postcode: "" };
 const fieldStyle = { display: "grid", gap: 5, fontSize: 14, fontWeight: 650 };
 const inputStyle = { width:"100%", minHeight:46, padding:"10px 12px", borderRadius:10, border:"1px solid #879eb4", fontSize:16 };
 const primary = { minHeight:48, border:0, borderRadius:11, background:"var(--brand)", color:"white", fontWeight:750, padding:"10px 16px", cursor:"pointer" };
@@ -18,6 +19,7 @@ export default function AdminPage({ setView }) {
   const [accessToken,setAccessToken]=useState("");
   const [data,setData]=useState({ organizations:[],houses:[] });
   const [form,setForm]=useState(blank);
+  const [property,setProperty]=useState(blankProperty);
   const [resetId,setResetId]=useState("");
   const [resetPin,setResetPin]=useState("");
   const [busy,setBusy]=useState(false);
@@ -45,17 +47,35 @@ export default function AdminPage({ setView }) {
     finally{setPassword("");setBusy(false);}
   }
   async function logout(){
-    setAccessToken("");setData({organizations:[],houses:[]});setForm(blank);setMessage("");setError("");
+    setAccessToken("");setData({organizations:[],houses:[]});setForm(blank);setProperty(blankProperty);setMessage("");setError("");
     await auth.auth.signOut({scope:"local"});setView("start");
   }
-  async function create(e){
+  async function refresh(fallback){
+    try{setData(await adminApi("adminList",accessToken));}catch{setMessage(fallback+" Logga in igen för att hämta listan.");}
+  }
+  async function saveCustomer(e){
     e.preventDefault();if(busy)return;
     setBusy(true);setMessage("");setError("");
     try{
-      await adminApi("adminAddHouse",accessToken,form);
-      setMessage(form.organizationId?"Fastigheten är tillagd.":"Kund och första fastighet är skapade. Kunden kan logga in med inloggningsnamnet och sin PIN.");
-      setForm(blank);
-      try{setData(await adminApi("adminList",accessToken));}catch{setMessage("Fastigheten är skapad. Listan kunde inte uppdateras – logga in igen.");}
+      const result=await adminApi("adminSaveCustomer",accessToken,{...form,propertyLimit:Number(form.propertyLimit)});
+      const msg=form.organizationId?"Kunduppgifterna är uppdaterade.":"Kunden är skapad och kan logga in och själv lägga till fastigheter.";
+      setMessage(msg);setForm(blank);
+      setProperty({...blankProperty,organizationId:result.id});
+      await refresh(msg);
+    }catch(e){setError(e.message);}finally{setBusy(false);}
+  }
+  function editCustomer(o){
+    setForm({...blank,...Object.fromEntries(Object.keys(blank).filter(k=>k in o).map(k=>[k,o[k]??""])),organizationId:o.id,loginName:o.login_name,propertyLimit:o.property_limit});
+    setError("");setMessage("");
+    window.requestAnimationFrame(()=>document.getElementById("customer-form")?.scrollIntoView({behavior:"smooth",block:"start"}));
+  }
+  async function addProperty(e){
+    e.preventDefault();if(busy)return;
+    setBusy(true);setMessage("");setError("");
+    try{
+      await adminApi("adminAddProperty",accessToken,property);
+      setMessage("Fastigheten är tillagd.");setProperty({...blankProperty,organizationId:property.organizationId});
+      await refresh("Fastigheten är tillagd.");
     }catch(e){setError(e.message);}finally{setBusy(false);}
   }
   async function lifecycle(action,org,payload){
@@ -71,8 +91,14 @@ export default function AdminPage({ setView }) {
     }catch(e){setError(e.message);}finally{setBusy(false);}
   }
   function field(key,label,props={}){
-    return <label style={fieldStyle}>{label}<input style={inputStyle} value={form[key]} onChange={e=>change(key,e.target.value)} required disabled={busy} {...props}/></label>;
+    return <label style={fieldStyle}>{label}<input style={inputStyle} value={form[key]} onChange={e=>change(key,e.target.value)} disabled={busy} {...props}/></label>;
   }
+  function propertyField(key,label,props={}){
+    return <label style={fieldStyle}>{label}<input style={inputStyle} value={property[key]} onChange={e=>setProperty(prev=>({...prev,[key]:e.target.value}))} required disabled={busy} {...props}/></label>;
+  }
+  const count=id=>data.houses.filter(h=>h.organization_id===id).length;
+  const propertyCustomer=data.organizations.find(o=>o.id===property.organizationId);
+  const canAdd=propertyCustomer?.active&&count(propertyCustomer.id)<propertyCustomer.property_limit;
   return <section style={{maxWidth:820,margin:"0 auto",padding:"22px 14px"}}>
     <div className="hj-card" style={{padding:"clamp(16px,4vw,28px)",display:"grid",gap:16}}>
       <div>
@@ -97,8 +123,11 @@ export default function AdminPage({ setView }) {
           <h2 style={{marginBottom:0,fontSize:19}}>Registrerade kunder</h2>
           {data.organizations.map(o=><div key={o.id} style={{border:"1px solid var(--line)",borderRadius:11,padding:12}}>
             <div style={{display:"flex",justifyContent:"space-between",gap:10}}><strong>{o.name}</strong><span style={{fontSize:13,color:o.active?"#166534":"#92400e"}}>{o.active?"Aktiv":"Pausad"}</span></div><div style={{color:"var(--muted)",fontSize:13}}>Inloggning: {o.login_name}</div>
-            <ul style={{paddingLeft:20}}>{data.houses.filter(h=>h.organization_id===o.id).map(h=><li key={h.id}>{h.address}, {h.city}</li>)}</ul>
+            <p style={{fontWeight:650,margin:"10px 0 4px"}}>{count(o.id)} av {o.property_limit} fastigheter</p>
+            {o.contact_name&&<div style={{fontSize:13,color:"var(--muted)"}}>{o.contact_name}{o.contact_email?" · "+o.contact_email:""}</div>}
+            <ul style={{paddingLeft:20}}>{data.houses.filter(h=>h.organization_id===o.id).map(h=><li key={h.id}>{h.address}, {h.postcode? h.postcode+" ":""}{h.city}</li>)}</ul>
             <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+              <button type="button" style={secondary} disabled={busy} onClick={()=>editCustomer(o)}>Redigera kund</button>
               <button type="button" style={secondary} disabled={busy} onClick={()=>lifecycle("adminSetCustomerActive",o,{active:!o.active})}>{o.active?"Pausa kund":"Återaktivera"}</button>
               <button type="button" style={secondary} disabled={busy} onClick={()=>{setResetId(resetId===o.id?"":o.id);setResetPin("");}}>Återställ PIN</button>
             </div>
@@ -108,20 +137,37 @@ export default function AdminPage({ setView }) {
             </form>}
           </div>)}
         </div>
-        <form onSubmit={create} style={{display:"grid",gap:12,borderTop:"1px solid var(--line)",paddingTop:12}}>
-          <h2 style={{marginBottom:0,fontSize:19}}>Lägg till fastighet</h2>
-          <label style={fieldStyle}>Kund<select style={inputStyle} value={form.organizationId} onChange={e=>change("organizationId",e.target.value)} disabled={busy}>
-            <option value="">Ny kund</option>{data.organizations.filter(o=>o.active).map(o=><option key={o.id} value={o.id}>{o.name}</option>)}
+        <form id="customer-form" onSubmit={saveCustomer} style={{display:"grid",gap:12,borderTop:"1px solid var(--line)",paddingTop:14,scrollMarginTop:20}}>
+          <h2 style={{margin:0,fontSize:19}}>{form.organizationId?"Redigera kund":"Skapa kund"}</h2>
+          {field("name","Kund- / företagsnamn",{maxLength:150,required:true})}
+          {field("registration_number","Organisationsnummer (valfritt)",{maxLength:40})}
+          {field("contact_name","Kontaktperson (valfritt)",{maxLength:150})}
+          {field("contact_email","Kontaktmejl (valfritt)",{type:"email",maxLength:254})}
+          {field("contact_phone","Telefon (valfritt)",{type:"tel",maxLength:50})}
+          <h3 style={{fontSize:16,margin:"6px 0 0"}}>Faktureringsuppgifter</h3>
+          {field("billing_address","Faktureringsadress (valfritt)",{maxLength:180})}
+          {field("billing_postcode","Postnummer (valfritt)",{maxLength:16})}
+          {field("billing_city","Faktureringsort (valfritt)",{maxLength:120})}
+          <h3 style={{fontSize:16,margin:"6px 0 0"}}>Abonnemang och åtkomst</h3>
+          {field("propertyLimit","Max antal fastigheter",{type:"number",min:Math.max(1,form.organizationId?count(form.organizationId):1),max:1000,step:1,required:true})}
+          <p style={{fontSize:13,margin:0,color:"var(--muted)"}}>Kunden kan själv lägga till fastigheter upp till denna gräns. Ingen automatisk debitering.</p>
+          {!form.organizationId?<>{field("loginName","Unikt inloggningsnamn",{maxLength:150,autoComplete:"off",required:true})}
+            {field("pin","Tillfällig hyresvärds-PIN (8 siffror)",{type:"password",inputMode:"numeric",pattern:"[0-9]{8}",maxLength:8,autoComplete:"new-password",required:true})}
+            <p style={{fontSize:13,color:"var(--muted)",margin:0}}>Lämna inloggningsnamn och PIN till kunden via en säker kanal. Ingen automatisk e-post skickas.</p>
+          </>:<p style={{fontSize:13,color:"var(--muted)",margin:0}}>Inloggningsnamn: {form.loginName}. PIN återställs separat.</p>}
+          <button type="submit" style={primary} disabled={busy}>{busy?"Sparar…":form.organizationId?"Spara kunduppgifter":"Skapa kund"}</button>
+          {form.organizationId&&<button type="button" style={secondary} disabled={busy} onClick={()=>setForm(blank)}>Avbryt redigering</button>}
+        </form>
+        <form onSubmit={addProperty} style={{display:"grid",gap:12,borderTop:"1px solid var(--line)",paddingTop:14}}>
+          <h2 style={{margin:0,fontSize:19}}>Lägg till fastighet åt kund</h2>
+          <label style={fieldStyle}>Kund<select style={inputStyle} value={property.organizationId} onChange={e=>setProperty(prev=>({...prev,organizationId:e.target.value}))} required disabled={busy}>
+            <option value="">Välj kund</option>{data.organizations.filter(o=>o.active).map(o=><option key={o.id} value={o.id}>{o.name} ({count(o.id)}/{o.property_limit})</option>)}
           </select></label>
-          {!form.organizationId&&<>
-            {field("name","Kundnamn",{maxLength:150})}
-            {field("loginName","Unikt inloggningsnamn",{maxLength:150,autoComplete:"off"})}
-            {field("pin","Tillfällig hyresvärds-PIN (8 siffror)",{type:"password",inputMode:"numeric",pattern:"[0-9]{8}",maxLength:8,autoComplete:"new-password"})}
-            <p style={{fontSize:13,color:"var(--muted)",margin:0}}>Lämna PIN-koden till rätt kund via en säker kanal. Ingen automatisk e-post skickas.</p>
-          </>}
-          {field("city","Ort",{maxLength:120})}
-          {field("address","Gatuadress",{maxLength:180})}
-          <button type="submit" style={primary} disabled={busy}>{busy?"Sparar…":"Skapa fastighet"}</button>
+          {propertyField("city","Fastighetens ort",{maxLength:120})}
+          {propertyField("address","Fastighetens gatuadress",{maxLength:180})}
+          {propertyField("postcode","Fastighetens postnummer",{inputMode:"numeric",pattern:"[0-9]{3} ?[0-9]{2}",maxLength:6})}
+          {propertyCustomer&&!canAdd&&<p role="status" style={{fontSize:13,color:"var(--muted)",margin:0}}>Kundens fastighetsgräns är uppnådd. Ändra den under Redigera kund.</p>}
+          <button type="submit" style={{...primary,opacity:canAdd?1:.55}} disabled={busy||!canAdd}>{busy?"Sparar…":"Skapa fastighet"}</button>
         </form>
         <button style={secondary} onClick={logout} disabled={busy}>Logga ut</button>
       </>}
