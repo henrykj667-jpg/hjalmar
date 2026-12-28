@@ -14,6 +14,7 @@ const secondary = { ...primary, background:"var(--tint)", color:"var(--brand-dar
 export default function AdminPage({ setView }) {
   const [email,setEmail]=useState("");
   const [password,setPassword]=useState("");
+  const [activation,setActivation]=useState(false);
   const [accessToken,setAccessToken]=useState("");
   const [data,setData]=useState({ organizations:[],houses:[] });
   const [form,setForm]=useState(blank);
@@ -25,6 +26,14 @@ export default function AdminPage({ setView }) {
     e.preventDefault(); if(busy)return;
     setBusy(true);setError("");setMessage("");
     try{
+      if(activation){
+        if(password.length<12)throw new Error("Välj ett lösenord med minst 12 tecken.");
+        const result=await auth.auth.signUp({email:email.trim(),password,options:{emailRedirectTo:"https://hjalmar.vercel.app/"}});
+        if(result.error)throw new Error("Aktivering misslyckades: "+result.error.message);
+        setActivation(false);
+        setMessage("Kontrollera din inkorg och bekräfta e-postadressen. Logga sedan in här. Endast den förgodkända ägaren får administratörsbehörighet.");
+        return;
+      }
       const result=await auth.auth.signInWithPassword({email:email.trim(),password});
       if(result.error||!result.data.session)throw new Error("Inloggningen misslyckades.");
       const token=result.data.session.access_token;
@@ -55,14 +64,15 @@ export default function AdminPage({ setView }) {
       <div>
         <p className="hj-kicker">HJALMAR · Ägarportal</p>
         <h1 style={{margin:0,fontSize:"clamp(1.6rem,4vw,2.2rem)"}}>Systemadministration</h1>
-        <p style={{color:"var(--muted)",marginBottom:0}}>{accessToken?"Hantera kunder och fastigheter.":"Endast behöriga systemadministratörer."}</p>
+        <p style={{color:"var(--muted)",marginBottom:0}}>{accessToken?"Hantera kunder och fastigheter.":"Endast särskilt inbjudna systemadministratörer."}</p>
       </div>
       {error&&<p role="alert" style={{padding:12,borderRadius:8,background:"#fee2e2",color:"#991b1b"}}>{error}</p>}
       {message&&<p role="status" style={{padding:12,borderRadius:8,background:"#dcfce7",color:"#166534"}}>{message}</p>}
       {!accessToken?<form onSubmit={login} style={{display:"grid",gap:14}}>
         <label style={fieldStyle}>E-post<input type="email" autoComplete="username" style={inputStyle} value={email} onChange={e=>setEmail(e.target.value)} required disabled={busy}/></label>
-        <label style={fieldStyle}>Lösenord<input type="password" autoComplete="current-password" style={inputStyle} value={password} onChange={e=>setPassword(e.target.value)} required disabled={busy}/></label>
-        <button style={primary} disabled={busy}>{busy?"Loggar in…":"Logga in"}</button>
+        <label style={fieldStyle}>Lösenord<input type="password" autoComplete={activation?"new-password":"current-password"} minLength={activation?12:undefined} style={inputStyle} value={password} onChange={e=>setPassword(e.target.value)} required disabled={busy}/></label>
+        <button style={primary} disabled={busy}>{busy?"Arbetar…":activation?"Skapa ägarkonto":"Logga in"}</button>
+        <button type="button" style={secondary} disabled={busy} onClick={()=>{setActivation(v=>!v);setPassword("");setError("");setMessage("");}}>{activation?"Tillbaka till inloggning":"Aktivera inbjudet ägarkonto"}</button>
         <button type="button" style={secondary} onClick={()=>setView("start")} disabled={busy}>Tillbaka</button>
       </form>:<>
         <div style={{display:"flex",gap:16,flexWrap:"wrap"}}>

@@ -79,7 +79,12 @@ async function admin(req:Request){
   const {data,error}=await supabase.auth.getUser(auth.slice(7));
   if(error||!data?.user)fail("Logga in som systemadministratör",401);
   const a=check(await supabase.from("hjalmar_admins").select("user_id").eq("user_id",data.user.id).maybeSingle());
-  if(!a)fail("Administratörsbehörighet saknas",403);
+  if(!a){
+    const u=data.user;
+    if(!u.email||!u.email_confirmed_at||
+       check(await supabase.rpc("server_claim_owner_invite",{p_user:u.id,p_verified_email:u.email}))!==true)
+      fail("Administratörsbehörighet saknas",403);
+  }
   return data.user.id;
 }
 async function adminAction(req:Request,body:any,action:string){

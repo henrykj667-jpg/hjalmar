@@ -12,11 +12,11 @@ by Supabase Auth and a server-side administrator allowlist.
 - Existing customers: retain their login name, active PIN hashes, booking IDs and
   house IDs. The organization migration assigns stable IDs. New customers use
   unique login names and an eight-digit initial landlord PIN.
-- Apply `supabase/migrations/20261228173000_customer_isolation.sql` before deploying
+- Apply `supabase/migrations/20261228163509_hjalmar_customer_isolation_and_owner_onboarding.sql` before deploying
   the new Edge Function. Keep JWT verification at the verified existing setting
   (false) because the function independently authenticates app session tokens
   and verifies Auth access tokens for owner actions. Do not expose service-role keys.
-- Deploy `supabase/functions/hjalmar-api/index.ts`; then deploy the frontend.
+- Deploy subsequent migrations in chronological order, then `supabase/functions/hjalmar-api/index.ts` and the frontend.
 - `npm ci`, `npm test` (Node 24), `npm run build`. SQL test:
   `tests/isolation.sql` uses disposable fixture rows inside a rolled-back
   subtransaction; don't substitute actual residents or credentials.
@@ -24,20 +24,19 @@ by Supabase Auth and a server-side administrator allowlist.
 
 ## Owner access and onboarding
 
-The public site never grants administrator rights by itself. Create/invite the
-verified owner via Supabase Auth in the dashboard and let the owner establish
-their password using the secure Auth flow. Authorize only that verified Auth user:
+The public site never grants administrator rights by itself. An owner invitation
+is pre-approved and stored server-side. The owner chooses **Admin → Aktivera
+inbjudet ägarkonto**, supplies their invited email and a strong password (at
+least 12 characters), confirms the email with Supabase Auth and logs in. The
+backend verifies the Auth access token and confirmed email, consumes the
+unexpired invitation atomically, and binds administrator rights to the stable
+Auth UUID. Arbitrary registered Auth users receive no owner rights.
 
-```sql
-insert into public.hjalmar_admins (user_id)
-select id from auth.users
-where lower(email)=lower('<verified owner email>') and email_confirmed_at is not null
-on conflict do nothing;
-```
-
-Check one intended identity was admitted. Never store passwords in this repository,
-never authorize a user based on a client-supplied email, and do not enroll an
-unverified identity. The allowlist is inaccessible to browser roles.
+To reserve a new owner invitation after a separate owner authorization, insert
+the specific verified recipient email in `public.hjalmar_owner_invites` through
+the database administration channel (short expiry; no plaintext passwords).
+Only authorize the intended owner. Do not put an owner's email in source code.
+The allowlist and invitation table are inaccessible to browser roles.
 The owner logs into **Admin**, adds a customer with a unique login name and first
 property, then shares the login and temporary PIN securely. A landlord can
 create residents, change PINs, configure passes and rules and manage bookings.
