@@ -1,17 +1,15 @@
 import { useState, useEffect, Fragment } from "react";
 import { api, getSessionToken, setSessionToken } from "./api";
+import AdminPage from "./AdminPage";
 
 function getLocalDateString(date = new Date()) {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
+  return new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Stockholm", year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
 }
 
 function isBookingActive(booking, now = new Date()) {
   const endTime = booking.end_time.slice(0, 5);
-  const bookingEnd = new Date(`${booking.date}T${endTime}:00`);
-  return bookingEnd > now;
+  const local = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Stockholm", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(now);
+  return `${booking.date} ${endTime}` > local;
 }
 
 function getFriendlyBookingDate(dateString) {
@@ -41,7 +39,7 @@ const [selectedLandlordHouse, setSelectedLandlordHouse] = useState(null);
     api("me").then((data) => {
       if (data.role === "tenant") { setLoggedInTenant(data.tenant); setCurrentHouse(data.house); setView("tenantHome"); }
       else { setLandlordHouses(data.houses); setView("landlordHome"); }
-    }).catch(() => setView("start"));
+    }).catch(() => { setSessionToken(null); setView("start"); });
   }, []);
   useEffect(() => {
     const handleBack = () => setView("start");
@@ -280,7 +278,7 @@ function TenantHome({ setView, tenant, house }) {
 
   useEffect(() => {
     const today = getLocalDateString();
-    api("listBookings", { houseId: house.id, from: today, limit: 10 })
+    api("listBookings", { houseId: house.id, from: today, limit: 10, ownOnly: true })
       .then(({ bookings }) => { setUpcomingBookings(bookings.filter((booking) => isBookingActive(booking))); setUpcomingStatus("ready"); })
       .catch(() => { setUpcomingBookings([]); setUpcomingStatus("error"); });
   }, [house.id]);
@@ -288,7 +286,7 @@ function TenantHome({ setView, tenant, house }) {
   async function loadUpcomingBookings() {
     const today = getLocalDateString();
 
-    try { const { bookings } = await api("listBookings", { houseId: house.id, from: today, limit: 10 }); setUpcomingBookings(bookings.filter((booking) => isBookingActive(booking))); } catch { setUpcomingBookings([]); }
+    try { const { bookings } = await api("listBookings", { houseId: house.id, from: today, limit: 10, ownOnly: true }); setUpcomingBookings(bookings.filter((booking) => isBookingActive(booking))); } catch { setUpcomingBookings([]); }
   }
 
   async function cancelUpcomingBooking(bookingId) {
@@ -1015,12 +1013,12 @@ const [maxSlotsPerDay, setMaxSlotsPerDay] = useState(
   }
 
   async function deleteTenant(id) {
-    if (!window.confirm("Ta bort hyresgästen?")) return;
+    if (!window.confirm("Inaktivera hyresgästen? Inloggningen spärras, bokningshistoriken sparas och befintliga bokningar kan avbokas separat.")) return;
 
     try { await api("deleteTenant", { houseId: house.id, tenantId: id }); } catch (error) { alert(error.message); return; }
 
     await loadTenants();
-    alert("Hyresgäst borttagen");
+    alert("Hyresgästen är inaktiverad.");
   }
 
 async function deleteBooking(id) {
@@ -1039,7 +1037,7 @@ async function saveBookingRules() {
 }
 
 async function changeLandlordPin() {
-  if (!/^\d{4,8}$/.test(newLandlordPin)) { alert("PIN måste bestå av 4–8 siffror"); return; }
+  if (!/^\d{8}$/.test(newLandlordPin)) { alert("Ny hyresvärds-PIN måste bestå av 8 siffror"); return; }
   try { await api("updateLandlordPin", { houseId: house.id, pin: newLandlordPin }); }
   catch (error) { alert(error.message); return; }
   setNewLandlordPin("");
@@ -1168,12 +1166,12 @@ function changeMonth(monthChange) {
                   <button style={{ background: "#fee2e2", color: "#dc2626", border: "none", borderRadius: "9px", padding: "7px 9px", cursor: "pointer" }} onClick={() => deleteTenant(tenant.id)}>✕</button>
                 </div>
               </div>
-              {editingTenantId === tenant.id && <div style={{ marginTop: "10px" }}><input style={inputStyle} placeholder="Ny PIN" value={editPin} onChange={(e) => setEditPin(e.target.value)} /><button style={primaryButton} onClick={() => saveTenantPin(tenant.id)}>Spara ny PIN</button></div>}
+              {editingTenantId === tenant.id && <div style={{ marginTop: "10px" }}><input style={inputStyle} placeholder="Ny PIN" type="password" inputMode="numeric" autoComplete="new-password" value={editPin} onChange={(e) => setEditPin(e.target.value)} /><button style={primaryButton} onClick={() => saveTenantPin(tenant.id)}>Spara ny PIN</button></div>}
             </div>
           ))}
           <div style={{ borderTop: "1px solid #e2e8f0", margin: "15px 0", paddingTop: "15px" }}>
             <input style={inputStyle} placeholder="Namn" value={newTenantName} onChange={(e) => setNewTenantName(e.target.value)} />
-            <input style={inputStyle} placeholder="PIN-kod" value={newTenantPin} onChange={(e) => setNewTenantPin(e.target.value)} />
+            <input style={inputStyle} placeholder="PIN-kod" type="password" inputMode="numeric" autoComplete="new-password" value={newTenantPin} onChange={(e) => setNewTenantPin(e.target.value)} />
             <button style={primaryButton} onClick={addTenant}>+ Lägg till hyresgäst</button>
           </div>
         </div>
@@ -1206,28 +1204,11 @@ function changeMonth(monthChange) {
         <div style={sectionStyle}>
           <h3 style={sectionTitle}>Byt hyresvärds-PIN</h3>
           <p style={{ ...pageText, textAlign: "left" }}>Byt koden om den kan ha blivit känd. Ändringen gäller företagets samtliga fastigheter.</p>
-          <input style={inputStyle} type="password" inputMode="numeric" placeholder="Ny PIN (4–8 siffror)" value={newLandlordPin} onChange={(e) => setNewLandlordPin(e.target.value)} />
+          <input style={inputStyle} type="password" inputMode="numeric" placeholder="Ny PIN (8 siffror)" value={newLandlordPin} onChange={(e) => setNewLandlordPin(e.target.value)} />
           <button style={primaryButton} onClick={changeLandlordPin}>Byt PIN</button>
         </div>
 
         <button style={backButton} onClick={() => setView("landlordHome")}>← Till mina fastigheter</button>
-      </div>
-    </div>
-  );
-}
-
-function AdminPage({ setView }) {
-  return (
-    <div style={pageContainer}>
-      <div className="hj-card" style={card}>
-        <h2 style={pageTitle}>Admin</h2>
-        <p style={pageText}>Systemadmin för HJALMAR.</p>
-
-        <button style={primaryButton}>Öppna admin</button>
-
-        <button style={backButton} onClick={() => setView("start")}>
-          ← Tillbaka
-        </button>
       </div>
     </div>
   );
@@ -1260,3 +1241,4 @@ const backButton = {
   borderRadius: "11px", background: "var(--tint)", border: "1px solid var(--line)", color: "var(--brand-dark)",
   fontSize: ".9rem", fontWeight: 700, cursor: "pointer", marginTop: "3px",
 };
+

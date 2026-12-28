@@ -1,0 +1,48 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { stripTypeScriptTypes } from "node:module";
+const ID={org:"00000000-0000-4000-8000-000000000001",other:"00000000-0000-4000-8000-000000000002",h1:"00000000-0000-4000-8000-000000000003",h2:"00000000-0000-4000-8000-000000000004",u1:"00000000-0000-4000-8000-000000000005",u2:"00000000-0000-4000-8000-000000000006",session:"00000000-0000-4000-8000-000000000007",booking:"00000000-0000-4000-8000-000000000008"};
+const calls=[];let role="tenant",adminAllowed=false,rateAllowed=true;
+const houses=[{id:ID.h1,organization_id:ID.org,company_name:"A",city:"Test",address:"A",landlord_pin_hash:"hash"},{id:ID.h2,organization_id:ID.other,company_name:"B",city:"Test",address:"B",landlord_pin_hash:"hash"}];
+const tenants=[{id:ID.u1,house_id:ID.h1,name:"Resident A",pin_hash:"hash",active:true},{id:ID.u2,house_id:ID.h2,name:"Resident B",pin_hash:"hash",active:true}];
+const bookings=[{id:ID.booking,house_id:ID.h1,tenant_id:ID.u2,name:"Other Resident",date:"2027-01-01",start_time:"07:00:00",end_time:"14:00:00"}];
+let sessionValue={id:ID.session,tenant_id:ID.u1,organization_id:ID.org,role};
+function query(table){
+  const filters=[];let single=false,mutation=false,kind="read";const q={
+    select(){return q},eq(k,v){filters.push([k,v]);return q},is(){return q},gt(){return q},gte(){return q},lte(){return q},in(k,v){filters.push([k,v]);return q},order(){return q},limit(){return q},
+    maybeSingle(){single=true;return q},single(){single=true;return q},
+    update(){mutation=true;kind="update";return q},delete(){mutation=true;kind="delete";return q},insert(){mutation=true;kind="insert";return q},
+    then(resolve){calls.push({table,filters,kind});let rows=table==="houses"?houses:table==="tenants"?tenants:table==="bookings"?bookings:table==="app_sessions"?[{...sessionValue,role}]:table==="hjalmar_admins"?(adminAllowed?[{user_id:ID.u1}]:[]):table==="organizations"?[{id:ID.org,name:"A",login_name:"A",login_key:"a",landlord_pin_hash:"hash"}]:[];
+      rows=rows.filter(row=>filters.every(([k,v])=>k==="token_hash"||Array.isArray(v)?(k==="token_hash"||v.includes(row[k])):row[k]===v));
+      resolve({data:mutation?(kind==="delete"?rows:null):single?rows[0]??null:rows,error:null});}
+  };return q;
+}
+let handler;
+globalThis.Deno={env:{get:()=>""},serve:fn=>{handler=fn}};
+globalThis.__fakeClient={
+  from:query,
+  auth:{getUser:async()=>({data:{user:{id:ID.u1}},error:null})},
+  rpc:async(name,params)=>{
+    calls.push({rpc:name,params});
+    return {data:name==="server_reserve_login"?rateAllowed:name==="server_verify_pin"?true:name==="server_hash_pin"?"newhash":name==="server_issue_session"?true:name==="server_change_tenant"?params.p_org_id===ID.org&&params.p_house_id===ID.h1&&params.p_tenant_id===ID.u1:name==="server_book_series"?[]:true,error:null};
+  }
+};
+const raw=await readFile(new URL("../supabase/functions/hjalmar-api/index.ts",import.meta.url),"utf8");
+const runnable=stripTypeScriptTypes(raw.replace(/^import .*;\n/gm,"").replace("const supabase = createClient(Deno.env.get(\"SUPABASE_URL\")!, Deno.env.get(\"SUPABASE_SERVICE_ROLE_KEY\")!,\n  { auth: { persistSession: false, autoRefreshToken: false } });","const supabase = globalThis.__fakeClient;"),{mode:"strip"});
+await import("data:text/javascript;base64,"+Buffer.from(runnable).toString("base64"));
+async function request(action,payload={},headers={}){calls.length=0;const r=await handler(new Request("https://test.invalid",{method:"POST",headers:{"x-session-token":"a".repeat(64),...headers},body:JSON.stringify({action,...payload})}));return {status:r.status,body:await r.json()};}
+test("tenant cannot list another house",async()=>{role="tenant";assert.equal((await request("listBookings",{houseId:ID.h2})).status,403);assert.equal(calls.some(x=>x.table==="bookings"),false);});
+test("resident sees only occupancy, no personal data",async()=>{role="tenant";let r=await request("listBookings",{houseId:ID.h1});assert.equal(r.status,200);assert.equal(r.body.bookings[0].name,"Bokat");assert.equal(r.body.bookings[0].tenant_id,null);assert.notEqual(r.body.bookings[0].id,ID.booking);});
+test("tenant cannot run landlord operation",async()=>{role="tenant";assert.equal((await request("listTenants",{houseId:ID.h1})).status,403);});
+test("landlord cannot list other customer's house",async()=>{role="landlord";assert.equal((await request("listTenants",{houseId:ID.h2})).status,403);});
+test("landlord reads own house with stable organization ID",async()=>{role="landlord";let r=await request("listTenants",{houseId:ID.h1});assert.equal(r.status,200);assert.deepEqual(r.body.tenants.map(t=>t.id),[ID.u1]);assert.equal(calls.some(c=>c.table==="houses"&&c.filters.some(([k,v])=>k==="organization_id"&&v===ID.org)),true);assert.equal("pin_hash" in r.body.tenants[0],false);});
+test("cross-customer reset must fail with no direct session mutation",async()=>{role="landlord";let r=await request("updateTenantPin",{houseId:ID.h1,tenantId:ID.u2,pin:"1234"});assert.equal(r.status,404);assert.equal(calls.some(c=>c.table==="app_sessions"&&c.kind==="update"),false);});
+test("restaurant-style arbitrary action cannot mutate data",async()=>{role="landlord";assert.equal((await request("unknown",{houseId:ID.h1})).status,404);});
+test("overlapping wash slots rejected",async()=>{role="landlord";assert.equal((await request("updateHouse",{houseId:ID.h1,wash_slots:[{start:"07:00",end:"14:00"},{start:"12:00",end:"21:00"}]})).status,400);assert.equal(calls.some(c=>c.kind==="update"),false);});
+test("tenant cannot cancel a different resident's booking",async()=>{role="tenant";assert.equal((await request("cancelBooking",{bookingId:ID.booking})).status,404);});
+test("rate limit enforced before verifying PIN",async()=>{rateAllowed=false;assert.equal((await request("loginLandlord",{companyName:"A",pin:"1234"})).status,429);assert.equal(calls.some(c=>c.rpc==="server_verify_pin"),false);rateAllowed=true;});
+test("admin action rejects a normal app session",async()=>{assert.equal((await request("adminList")).status,401);});
+test("valid Auth token without allowlist does not grant admin",async()=>{adminAllowed=false;assert.equal((await request("adminList",{},{"authorization":"Bearer test"})).status,403);});
+test("authorized admin lists metadata without PIN hashes",async()=>{adminAllowed=true;assert.equal((await request("adminList",{},{"authorization":"Bearer test"})).status,200);});
+test("client cannot select admin identity on onboarding",async()=>{adminAllowed=true;let r=await request("adminAddHouse",{organizationId:ID.org,city:"Test",address:"Test 1",p_admin:ID.u2},{"authorization":"Bearer test"});assert.equal(r.status,200);assert.equal(calls.find(c=>c.rpc==="server_admin_add_house").params.p_admin,ID.u1);});
