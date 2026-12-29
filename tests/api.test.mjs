@@ -69,3 +69,42 @@ test("owner can register a customer before any property exists",async()=>{adminA
 test("owner edits existing customer without rotating credentials",async()=>{adminAllowed=true;const r=await request("adminSaveCustomer",{organizationId:ID.org,name:"A",propertyLimit:2,pin:"12345678",loginName:"changed"},{"authorization":"Bearer test"});assert.equal(r.status,200);const p=calls.find(c=>c.rpc==="server_admin_save_customer").params;assert.equal(p.p_org_id,ID.org);assert.equal(p.p_hash,null);assert.equal(p.p_login,null);});
 test("invalid limits and contact email rejected",async()=>{adminAllowed=true;for(const form of [{propertyLimit:0},{propertyLimit:1.5},{propertyLimit:1001},{propertyLimit:2,contact_email:"bad"}]){const r=await request("adminSaveCustomer",{organizationId:ID.org,name:"A",...form},{"authorization":"Bearer test"});assert.equal(r.status,400);assert.equal(calls.some(c=>c.rpc==="server_admin_save_customer"),false);}});
 test("landlord me includes capacity for own customer",async()=>{role="landlord";const r=await request("me");assert.equal(r.status,200);assert.deepEqual(r.body.customer,{name:"A",propertyLimit:3});assert.equal(r.body.houses.length,1);});
+
+
+// Regression: the tenant overview must show both own bookings and anonymized occupancy.
+import { loadUpcomingBookingGroups } from "../src/upcomingBookings.js";
+
+test("overview shows other occupied times even when resident has no own booking", async () => {
+  const now = new Date("2026-12-29T10:20:00Z");
+  const occupied = { id: ID.booking, house_id: ID.h1, tenant_id: ID.u2, name: "Other Resident", date: "2026-12-29", start_time: "07:00:00", end_time: "14:00:00" };
+  const requests = [];
+  const result = await loadUpcomingBookingGroups(async (action, data) => {
+    requests.push({ action, data });
+    return { bookings: data.ownOnly ? [] : [occupied, { ...occupied, house_id: ID.h2 }] };
+  }, ID.h1, ID.u1, now);
+  assert.deepEqual(result.ownBookings, []);
+  assert.deepEqual(result.occupiedBookings, [{ id: "occupied:2026-12-29:07:00:00", tenant_id: null, date: "2026-12-29", start_time: "07:00:00", end_time: "14:00:00" }]);
+  assert.equal(requests.length, 2);
+  assert.equal(requests.filter(x => x.data.ownOnly === true).length, 1);
+  assert.equal(requests.every(x => x.action === "listBookings" && x.data.houseId === ID.h1 && x.data.from === "2026-12-29"), true);
+});
+
+test("overview preserves next own booking independently of other bookings and excludes expired slots", async () => {
+  const now = new Date("2026-12-29T13:00:00Z"); // 14:00 in Sweden
+  const expired = { id: "expired", house_id: ID.h1, tenant_id: ID.u1, date: "2026-12-29", start_time: "07:00:00", end_time: "14:00:00" };
+  const own = { ...expired, id: "own-next", date: "2027-01-17" };
+  const other = { ...expired, tenant_id: null, id: "anon", start_time: "14:00:00", end_time: "21:00:00" };
+  const result = await loadUpcomingBookingGroups(async (_, data) => ({
+    bookings: data.ownOnly ? [expired, own] : [expired, other, own],
+  }), ID.h1, ID.u1, now);
+  assert.deepEqual(result.ownBookings, [own]);
+  assert.equal(result.occupiedBookings.length, 1);
+  assert.equal(result.occupiedBookings[0].start_time, "14:00:00");
+});
+
+test("overview propagates booking feed failure rather than claiming no bookings", async () => {
+  await assert.rejects(loadUpcomingBookingGroups(async (_, data) => {
+    if (!data.ownOnly) throw new Error("unavailable");
+    return { bookings: [] };
+  }, ID.h1, ID.u1), /unavailable/);
+});
