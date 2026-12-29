@@ -2,15 +2,7 @@ import { useState, useEffect, Fragment } from "react";
 import { api, getSessionToken, setSessionToken } from "./api";
 import AdminPage from "./AdminPage";
 
-function getLocalDateString(date = new Date()) {
-  return new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Stockholm", year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
-}
-
-function isBookingActive(booking, now = new Date()) {
-  const endTime = booking.end_time.slice(0, 5);
-  const local = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Stockholm", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(now);
-  return `${booking.date} ${endTime}` > local;
-}
+import { getLocalDateString, loadUpcomingBookingGroups } from "./upcomingBookings.js";
 
 function getFriendlyBookingDate(dateString) {
   const bookingDate = new Date(`${dateString}T12:00:00`);
@@ -277,21 +269,28 @@ function TenantLogin({ setView, setLoggedInTenant, setCurrentHouse }) {
 }
 
 function TenantHome({ setView, tenant, house }) {
-  const [upcomingBookings, setUpcomingBookings] = useState([]);
+  const [bookingGroups, setBookingGroups] = useState({ ownBookings: [], occupiedBookings: [] });
   const [upcomingStatus, setUpcomingStatus] = useState("loading");
   const [homeFeedback, setHomeFeedback] = useState(null);
 
   useEffect(() => {
-    const today = getLocalDateString();
-    api("listBookings", { houseId: house.id, from: today, limit: 10, ownOnly: true })
-      .then(({ bookings }) => { setUpcomingBookings(bookings.filter((booking) => isBookingActive(booking))); setUpcomingStatus("ready"); })
-      .catch(() => { setUpcomingBookings([]); setUpcomingStatus("error"); });
-  }, [house.id]);
+    let current = true;
+    setUpcomingStatus("loading");
+    loadUpcomingBookingGroups(api, house.id, tenant.id)
+      .then(groups => { if (current) { setBookingGroups(groups); setUpcomingStatus("ready"); } })
+      .catch(() => { if (current) { setBookingGroups({ ownBookings: [], occupiedBookings: [] }); setUpcomingStatus("error"); } });
+    return () => { current = false; };
+  }, [house.id, tenant.id]);
 
   async function loadUpcomingBookings() {
-    const today = getLocalDateString();
-
-    try { const { bookings } = await api("listBookings", { houseId: house.id, from: today, limit: 10, ownOnly: true }); setUpcomingBookings(bookings.filter((booking) => isBookingActive(booking))); } catch { setUpcomingBookings([]); }
+    setUpcomingStatus("loading");
+    try {
+      setBookingGroups(await loadUpcomingBookingGroups(api, house.id, tenant.id));
+      setUpcomingStatus("ready");
+    } catch {
+      setBookingGroups({ ownBookings: [], occupiedBookings: [] });
+      setUpcomingStatus("error");
+    }
   }
 
   async function cancelUpcomingBooking(bookingId) {
@@ -304,8 +303,8 @@ function TenantHome({ setView, tenant, house }) {
     setHomeFeedback({ message: "Tvättiden är avbokad." });
   }
 
-  const nextBooking = upcomingBookings.find((booking) => booking.tenant_id === tenant.id);
-  const laterBookings = upcomingBookings.filter((booking) => booking.id !== nextBooking?.id);
+  const [nextBooking, ...laterBookings] = bookingGroups.ownBookings;
+  const { occupiedBookings } = bookingGroups;
 
   function renderBookingCard(booking, featured = false) {
     const isMine = booking.tenant_id === tenant.id;
@@ -322,7 +321,7 @@ function TenantHome({ setView, tenant, house }) {
         <div className="hj-booking-meta">
           <div className="hj-detail">{getFriendlyBookingDate(booking.date)}</div>
           <div className="hj-time">{booking.start_time.slice(0, 5)}–{booking.end_time.slice(0, 5)}</div>
-          <div className="hj-detail">{booking.name}{isMine ? " · Din bokning" : ""}</div>
+          <div className="hj-detail">{isMine ? "Din bokning" : "Upptagen"}</div>
           {isMine && <button className="hj-warning-button" style={{ marginTop: 8 }} onClick={() => cancelUpcomingBooking(booking.id)}>Avboka</button>}
         </div>
       </article>
@@ -342,17 +341,17 @@ function TenantHome({ setView, tenant, house }) {
         {upcomingStatus === "loading" ? <p role="status" className="hj-status">Hämtar kommande tvättider…</p>
           : upcomingStatus === "error" ? <p role="alert" className="hj-feedback">Det gick inte att hämta kommande tvättider.</p>
           : nextBooking ? renderBookingCard(nextBooking, true)
-          : <div className="hj-empty">Ingen egen bokning bland de kommande tider som visas.</div>}
+          : <div className="hj-empty">Du har ingen kommande bokad tvättid.</div>}
         {homeFeedback?.error && <p className="hj-feedback" role="alert">{homeFeedback.error}</p>}
         {homeFeedback?.message && <p className="hj-status" role="status">{homeFeedback.message}</p>}
         <button className="hj-primary" style={primaryButton} onClick={() => setView("booking")}>
           + Boka ny tvättid
         </button>
 
-        {laterBookings.length > 0 && (
+        {upcomingStatus === "ready" && laterBookings.length > 0 && (
           <>
             <h3 style={{ marginBottom: 0, fontSize: "16px", color: "#334155" }}>
-              Fler bokade tider
+              Fler egna bokningar
             </h3>
             {laterBookings.map((booking) => (
               <Fragment key={booking.id}>{renderBookingCard(booking)}</Fragment>
@@ -360,6 +359,15 @@ function TenantHome({ setView, tenant, house }) {
           </>
         )}
 
+
+        {upcomingStatus === "ready" && (
+          <>
+            <h3 style={{ marginBottom: 0, fontSize: "16px", color: "#334155" }}>Övriga bokade tvättider</h3>
+            {occupiedBookings.length ? occupiedBookings.map(booking => (
+              <Fragment key={booking.id}>{renderBookingCard(booking)}</Fragment>
+            )) : <div className="hj-empty">Inga andra kommande bokade tider visas.</div>}
+          </>
+        )}
 
         <button
   style={primaryButton}
