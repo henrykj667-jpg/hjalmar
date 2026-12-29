@@ -17,9 +17,9 @@ export async function loadUpcomingBookingGroups(request, houseId, tenantId, now 
   ]);
   const activeHere = (booking) => booking.house_id === houseId && isBookingActive(booking, now);
   const ownBookings = own.bookings.filter(booking => activeHere(booking) && booking.tenant_id === tenantId).slice(0, 10);
-  // The API anonymizes every other resident's booking. Retain only occupancy data.
+  // Retain only occupancy data and an explicit, server-authorized optional display name.
   const occupiedBookings = all.bookings.filter(booking => activeHere(booking) && booking.tenant_id !== tenantId)
     .slice(0, 10)
-    .map(({ date, start_time, end_time }) => ({ id: `occupied:${date}:${start_time}`, tenant_id: null, date, start_time, end_time }));
+    .map(({ date, start_time, end_time, display_name }) => ({ id: `occupied:${date}:${start_time}`, tenant_id: null, date, start_time, end_time, ...(typeof display_name === "string" && display_name.trim() ? { display_name: display_name.trim() } : {}) }));
   return { ownBookings, occupiedBookings };
 }

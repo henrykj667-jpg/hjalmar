@@ -96,6 +96,10 @@ const [selectedLandlordHouse, setSelectedLandlordHouse] = useState(null);
   <LandlordHousePage
     setView={setView}
     house={selectedLandlordHouse}
+    onHouseUpdate={updated => {
+      setSelectedLandlordHouse(old => ({ ...old, ...updated }));
+      setLandlordHouses(old => old.map(h => h.id === selectedLandlordHouse.id ? { ...h, ...updated } : h));
+    }}
   />
 )}
 
@@ -321,7 +325,7 @@ function TenantHome({ setView, tenant, house }) {
         <div className="hj-booking-meta">
           <div className="hj-detail">{getFriendlyBookingDate(booking.date)}</div>
           <div className="hj-time">{booking.start_time.slice(0, 5)}–{booking.end_time.slice(0, 5)}</div>
-          <div className="hj-detail">{isMine ? "Din bokning" : "Upptagen"}</div>
+          <div className="hj-detail">{isMine ? "Din bokning" : (booking.display_name || "Upptagen")}</div>
           {isMine && <button className="hj-warning-button" style={{ marginTop: 8 }} onClick={() => cancelUpcomingBooking(booking.id)}>Avboka</button>}
         </div>
       </article>
@@ -801,7 +805,7 @@ const myBooking = bookingsForDay.some(
             <div className="hj-slot" key={slot.start}>
               <button className="hj-slot-main" data-state={state} onClick={() => bookSlot(slot.start, slot.end)}>
                 <span className="hj-slot-time">{slot.start}–{slot.end}</span>
-                <span>{state === "mine" ? "Min bokning" : booked ? "Upptagen" : "Ledig"}</span>
+                <span>{state === "mine" ? "Min bokning" : booked ? (booked.display_name || "Upptagen") : "Ledig"}</span>
               </button>
               <button className="hj-secondary hj-slot-repeat" disabled={Boolean(booked)} style={backButton} onClick={() => { setDialogFeedback(""); setRecurringFrequency(1); setRecurringCount(4); setRecurringSlot(slot); }}>Återkommande tid</button>
             </div>
@@ -812,7 +816,7 @@ const myBooking = bookingsForDay.some(
 
         {bookings.map((booking) => (
           <div className="hj-daily-row" key={booking.id}>
-            <span><span className="hj-time">{booking.start_time.slice(0, 5)}–{booking.end_time.slice(0, 5)}</span><br />{booking.name}</span>
+            <span><span className="hj-time">{booking.start_time.slice(0, 5)}–{booking.end_time.slice(0, 5)}</span><br />{booking.display_name || booking.name}</span>
 
             {booking.tenant_id === tenant.id && (
               <button
@@ -979,7 +983,7 @@ function ManualPage({ setView }) {
 }
 
 
-function LandlordHousePage({ setView, house }) {
+function LandlordHousePage({ setView, house, onHouseUpdate }) {
   const [bookings, setBookings] = useState([]);
   const today = new Date().toISOString().split("T")[0];
 const [selectedDate, setSelectedDate] = useState(today);
@@ -1007,6 +1011,9 @@ const [maxSlotsPerDay, setMaxSlotsPerDay] = useState(
   const [editingTenantId, setEditingTenantId] = useState(null);
   const [editPin, setEditPin] = useState("");
   const [newLandlordPin, setNewLandlordPin] = useState("");
+  const [showBookingNames, setShowBookingNames] = useState(house?.show_booking_names === true);
+  const [nameVisibilityBusy, setNameVisibilityBusy] = useState(false);
+  const [nameVisibilityFeedback, setNameVisibilityFeedback] = useState(null);
 
   useEffect(() => {
     const monthStart = selectedDate.slice(0, 8) + "01";
@@ -1073,6 +1080,18 @@ async function deleteBooking(id) {
 
   await loadBookings();
   alert("Bokning borttagen");
+}
+
+async function saveNameVisibility() {
+  setNameVisibilityBusy(true);
+  setNameVisibilityFeedback(null);
+  try {
+    await api("updateHouse", { houseId: house.id, show_booking_names: showBookingNames });
+    onHouseUpdate({ show_booking_names: showBookingNames });
+    setNameVisibilityFeedback({ text: "Namnvisning sparad." });
+  } catch (error) {
+    setNameVisibilityFeedback({ text: error.message, error: true });
+  } finally { setNameVisibilityBusy(false); }
 }
 
 async function saveBookingRules() {
@@ -1244,6 +1263,17 @@ function changeMonth(monthChange) {
           <p style={{ ...pageText, textAlign: "left", marginBottom: "6px", marginTop: "4px" }}>Max antal pass samma dag</p>
           <input style={inputStyle} type="number" min="1" value={maxSlotsPerDay} onChange={(e) => setMaxSlotsPerDay(e.target.value)} />
           <button style={primaryButton} onClick={saveBookingRules}>Spara bokningsregler</button>
+        </div>
+
+        <div style={sectionStyle}>
+          <h3 style={sectionTitle}>Namnvisning</h3>
+          <label style={{ display: "flex", alignItems: "flex-start", gap: "10px", marginBottom: "12px", color: "var(--ink)" }}>
+            <input type="checkbox" checked={showBookingNames} disabled={nameVisibilityBusy} onChange={event => { setShowBookingNames(event.target.checked); setNameVisibilityFeedback(null); }} />
+            Visa bokarens visningsnamn för andra hyresgäster i denna fastighet
+          </label>
+          <p style={{ ...pageText, textAlign: "left", marginBottom: "12px" }}>När avstängt visas bara att tiden är upptagen. Informera hyresgästerna innan namnvisning aktiveras.</p>
+          <button style={primaryButton} disabled={nameVisibilityBusy || showBookingNames === (house.show_booking_names === true)} onClick={saveNameVisibility}>{nameVisibilityBusy ? "Sparar…" : "Spara namnvisning"}</button>
+          {nameVisibilityFeedback && <p role={nameVisibilityFeedback.error ? "alert" : "status"} className="hj-feedback">{nameVisibilityFeedback.text}</p>}
         </div>
 
         <div style={sectionStyle}>

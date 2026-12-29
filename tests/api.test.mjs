@@ -108,3 +108,46 @@ test("overview propagates booking feed failure rather than claiming no bookings"
     return { bookings: [] };
   }, ID.h1, ID.u1), /unavailable/);
 });
+
+test("property's opt-in display name never includes booking or tenant ID",async()=>{
+  role="tenant"; houses[0].show_booking_names=true;
+  try {
+    const r=await request("listBookings",{houseId:ID.h1});
+    assert.equal(r.status,200);
+    assert.equal(r.body.bookings[0].display_name,"Other Resident");
+    assert.equal(r.body.bookings[0].tenant_id,null);
+    assert.notEqual(r.body.bookings[0].id,ID.booking);
+    assert.equal((await request("listBookings",{houseId:ID.h2})).status,403);
+  } finally { houses[0].show_booking_names=false; }
+});
+
+test("tenant cannot enable names via request or house update",async()=>{
+  role="tenant";
+  const r=await request("listBookings",{houseId:ID.h1,show_booking_names:true});
+  assert.equal(r.status,200);
+  assert.equal("display_name" in r.body.bookings[0],false);
+  assert.equal((await request("updateHouse",{houseId:ID.h1,show_booking_names:true})).status,403);
+  assert.equal(calls.some(c=>c.rpc==="server_update_house"),false);
+});
+
+test("landlord can configure only own property's boolean visibility", async()=>{
+  role="landlord";
+  const r=await request("updateHouse",{houseId:ID.h1,show_booking_names:true,organizationId:ID.other});
+  assert.equal(r.status,200);
+  assert.deepEqual(calls.find(c=>c.rpc==="server_update_house").params,{p_org_id:ID.org,p_house_id:ID.h1,p_changes:{show_booking_names:true}});
+  assert.equal((await request("updateHouse",{houseId:ID.h2,show_booking_names:true})).status,403);
+  assert.equal(calls.some(c=>c.rpc==="server_update_house"),false);
+  assert.equal((await request("updateHouse",{houseId:ID.h1,show_booking_names:"true"})).status,400);
+  assert.equal(calls.some(c=>c.rpc==="server_update_house"),false);
+  assert.equal((await request("updateHouse",{houseId:ID.h1,show_booking_names:false})).status,200);
+});
+
+test("overview displays only explicit server-authorized optional display names",async()=>{
+  const date="2027-01-03", now=new Date("2026-12-29T10:20:00Z");
+  const anonymous={id:"private",house_id:ID.h1,tenant_id:null,name:"Hidden raw name",date,start_time:"07:00:00",end_time:"14:00:00"};
+  const named={...anonymous,start_time:"14:00:00",end_time:"21:00:00",display_name:"Test J"};
+  const {occupiedBookings}=await loadUpcomingBookingGroups(async (_,data)=>({bookings:data.ownOnly?[]:[anonymous,named]}),ID.h1,ID.u1,now);
+  assert.equal("display_name" in occupiedBookings[0],false);
+  assert.equal(occupiedBookings[1].display_name,"Test J");
+  assert.ok(occupiedBookings.every(b=>b.tenant_id===null&&!("name" in b)&&b.id!=="private"));
+});
