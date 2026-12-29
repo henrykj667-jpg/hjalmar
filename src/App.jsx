@@ -56,6 +56,7 @@ const [selectedLandlordHouse, setSelectedLandlordHouse] = useState(null);
 
       {view === "tenantHome" && (
         <TenantHome
+          key={`${currentHouse.id}:${loggedInTenant.id}`}
           setView={setView}
           tenant={loggedInTenant}
           house={currentHouse}
@@ -275,7 +276,6 @@ function TenantHome({ setView, tenant, house }) {
 
   useEffect(() => {
     let current = true;
-    setUpcomingStatus("loading");
     loadUpcomingBookingGroups(api, house.id, tenant.id)
       .then(groups => { if (current) { setBookingGroups(groups); setUpcomingStatus("ready"); } })
       .catch(() => { if (current) { setBookingGroups({ ownBookings: [], occupiedBookings: [] }); setUpcomingStatus("error"); } });
