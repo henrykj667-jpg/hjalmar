@@ -21,7 +21,7 @@ function time(v:unknown){const s=clean(v);if(!/^(?:[01]\d|2[0-3]):[0-5]\d(?::00)
 function date(v:unknown){const s=clean(v);if(!/^\d{4}-\d{2}-\d{2}$/.test(s))fail("Ogiltigt datum");const d=new Date(s+"T00:00:00Z");if(Number.isNaN(+d)||d.toISOString().slice(0,10)!==s)fail("Ogiltigt datum");return s;}
 function integer(v:unknown,min:number,max:number){if(typeof v!=="number"||!Number.isInteger(v)||v<min||v>max)fail("Ogiltig bokningsregel");return v;}
 function check<T>(r:{data:T,error:any}):T {if(r.error)throw r.error;return r.data;}
-function publicHouse(h:any){return {id:h.id,company_name:h.company_name,city:h.city,address:h.address,postcode:h.postcode??null,notice:h.notice,max_booking_days:h.max_booking_days,max_slots_per_day:h.max_slots_per_day,wash_slots:h.wash_slots};}
+function publicHouse(h:any){return {id:h.id,company_name:h.company_name,city:h.city,address:h.address,postcode:h.postcode??null,notice:h.notice,max_booking_days:h.max_booking_days,max_slots_per_day:h.max_slots_per_day,wash_slots:h.wash_slots,show_booking_names:h.show_booking_names===true};}
 function propertyLimit(v:unknown){if(typeof v!=="number"||!Number.isInteger(v)||v<1||v>1000)fail("Fastighetsgränsen måste vara 1–1000");return v;}
 function postcode(v:unknown){const s=clean(v).replace(/\s/g,"");if(!/^\d{5}$/.test(s))fail("Ange ett postnummer med fem siffror");return s;}
 function profile(body:any){
@@ -46,10 +46,10 @@ async function ownerRows(table:string,columns:string){
   }
 }
 function publicTenant(t:any){return {id:t.id,house_id:t.house_id,name:t.name};}
-function bookingView(b:any,s:any){
+function bookingView(b:any,s:any,showNames=false){
   if(s.role==="landlord"||b.tenant_id===s.tenant_id)return {id:b.id,house_id:b.house_id,tenant_id:b.tenant_id,name:b.name,date:b.date,start_time:b.start_time,end_time:b.end_time};
-  // Keep the occupancy marker stable without disclosing another resident's identity or booking ID.
-  return {id:"occupied:"+b.date+":"+b.start_time,house_id:b.house_id,tenant_id:null,name:"Bokat",date:b.date,start_time:b.start_time,end_time:b.end_time};
+  // Never disclose another resident's actual booking ID or tenant ID. Display names are opt-in per property.
+  return {id:"occupied:"+b.date+":"+b.start_time,house_id:b.house_id,tenant_id:null,name:"Bokat",date:b.date,start_time:b.start_time,end_time:b.end_time,...(showNames&&clean(b.name)?{display_name:clean(b.name)}:{})};
 }
 function washSlots(v:any){
   if(!Array.isArray(v)||v.length<1||v.length>24)fail("Ange 1–24 tvättpass");
@@ -190,7 +190,7 @@ Deno.serve(async(req:Request)=>{
       if(b.ownOnly===true&&s.role==="tenant")q=q.eq("tenant_id",s.tenant_id);
       q=q.limit(b.limit===undefined?1000:integer(b.limit,1,100));
       const rows=check(await q);
-      return response(req,{bookings:(rows||[]).map((x:any)=>bookingView(x,s))});
+      return response(req,{bookings:(rows||[]).map((x:any)=>bookingView(x,s,house.show_booking_names===true))});
     }
     if(a==="book"){
       if(s.role!=="tenant")fail("Obehörig",403);
@@ -234,6 +234,7 @@ Deno.serve(async(req:Request)=>{
       if(b.max_booking_days!==undefined)allowed.max_booking_days=integer(b.max_booking_days,1,7);
       if(b.max_slots_per_day!==undefined)allowed.max_slots_per_day=integer(b.max_slots_per_day,1,10);
       if(b.wash_slots!==undefined)allowed.wash_slots=washSlots(b.wash_slots);
+      if(b.show_booking_names!==undefined){if(typeof b.show_booking_names!=="boolean")fail("Ogiltig namnvisning");allowed.show_booking_names=b.show_booking_names;}
       if(!Object.keys(allowed).length)fail("Ingen ändring angiven");
       const r=await supabase.rpc("server_update_house",{p_org_id:s.organization_id,p_house_id:h.id,p_changes:allowed});
       if(r.error?.code==="P0001")fail(r.error.message,409);
